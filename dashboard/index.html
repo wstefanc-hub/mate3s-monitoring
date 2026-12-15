@@ -113,7 +113,7 @@ const tstr = (t, withDate) => new Date(t * 1000).toLocaleString([], withDate
   ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }
   : { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const GUESS = '<span class="guess" title="Field name or formula not yet checked against a real Mate3S response">guess</span>';
+const GUESS = '<span class="guess" title="Calculated from volts and amps; the Mate3S does not report this value directly">estimate</span>';
 
 let hours = 24;
 let lastCurrent = null;
@@ -143,7 +143,7 @@ function renderCurrent(c) {
   $("#tiles").innerHTML = [
     tile("Battery voltage", fmt(c.batt_v), "V", "System battery V (SYS row)"),
     tile("State of charge", c.soc == null ? "–" : fmt(c.soc, 0), c.soc == null ? "" : "%",
-         c.soc == null ? "No FLEXnet DC data" : "From FLEXnet DC", true),
+         c.soc == null ? "No FLEXnet DC data" : "From FLEXnet DC"),
     tile("PV to battery", fmtW(c.pv_w), "", ccs.map((x) => `CC${x.port}: ${fmt(x.pv_v, 0)} V in`).join(" · "), true),
     tile("Charge current", fmt(c.cc_out_i), "A DC", `Inverter charger: ${fmt(c.chg_i)} A AC`),
     tile("Inverter load", fmtW(c.load_w), "", `Inverting ${fmt(c.inv_i)} A AC · ${esc(c.inv_mode ?? "–")}`, true),
@@ -267,7 +267,7 @@ function renderHistory(h) {
   const ccPorts = Object.keys(h.cc_w || {}).sort((a, b) => a - b);
   const charts = [
     lineChart("Battery voltage", "V", one("Battery", "batt_v"), { bucket: b, digits: 2 }),
-    lineChart("State of charge", "%", one("SOC", "soc"), { bucket: b, zero: true, max: 100, digits: 0, guess: true }),
+    lineChart("State of charge", "%", one("SOC", "soc"), { bucket: b, zero: true, max: 100, digits: 0 }),
     lineChart("PV to battery, by controller", "W", ccPorts.map((p, i) => ({
       name: `Charge controller ${i + 1} (port ${p})`, short: `CC${i + 1}`, color: i ? c2 : c1, points: h.cc_w[p] })),
       { bucket: b, zero: true, watts: true, guess: true }),

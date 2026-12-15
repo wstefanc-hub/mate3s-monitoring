@@ -5,9 +5,8 @@ Standard library only. LAN use only: there is no authentication.
 
     python3 mate3s_dashboard.py --db mate3s.db --host 0.0.0.0 --port 8080
 
-UNTESTED against real Mate3S data. Field names below come from the published
-layout of Dev_status.cgi as remembered, not from a captured response. Every
-lookup goes through FIELD_CANDIDATES so a wrong name is a one-line fix.
+Field names were checked against real Mate3S responses on 2026-12-15. Every
+lookup goes through FIELD_CANDIDATES, so a renamed field is a one-line fix.
 """
 
 import argparse
