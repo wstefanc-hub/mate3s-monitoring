@@ -116,7 +116,8 @@ class Server:
             with urllib.request.urlopen(self.base + path, timeout=10) as r:
                 return r.status, r.headers.get("Content-Type"), r.read()
         except urllib.error.HTTPError as e:
-            return e.code, e.headers.get("Content-Type"), e.read()
+            with e:  # close the error response, or it leaks a ResourceWarning
+                return e.code, e.headers.get("Content-Type"), e.read()
 
     def json(self, path):
         status, ctype, body = self.get(path)
