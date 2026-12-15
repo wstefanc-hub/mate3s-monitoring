@@ -52,9 +52,15 @@ Values with an "estimate" badge are calculated, not reported by the Mate3S:
 - Inverter load W = sum over legs of `VAC_out` x max(`Inv_I` + `Buy_I` - `Chg_I`, 0).
   It ignores power factor.
 
-Not yet confirmed: grid on `VAC1_in` and generator on `VAC2_in`. Both read
-0 V so far because there has been no AC input. Naive (no time zone)
-timestamps would be read as UTC; the poller writes `+00:00`.
+AC inputs, per the owner: the Radian's AC1 is wired to the grid (`VAC1_in`)
+and AC2 to the generator (`VAC2_in`). The Mate3S settings (CONFIG.XML,
+checked 2026-12-15) don't match this: they list the system as Off Grid and
+both inputs as `Generator` (AC1 100 A, AC2 160 A, input priority Gen). The
+dashboard follows the wiring. Both inputs read 0 V so far because there has
+been no AC input.
+
+Naive (no time zone) timestamps would be read as UTC; the poller writes
+`+00:00`.
 
 ## Endpoints
 
