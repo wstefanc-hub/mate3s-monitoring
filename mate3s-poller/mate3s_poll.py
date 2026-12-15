@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Poll an Outback Mate3S and store readings in SQLite.
+
+Fetches http://<host>/Dev_status.cgi?&Port=0 every N seconds and writes
+one row per device (port) per poll, plus one SYS row on port 0 holding
+system-level fields. Python 3 standard library only.
+
+FIELD MAPPING IS UNTESTED against a real Mate3S. It was written from the
+commonly documented Dev_status.cgi JSON layout and checked only against a
+fake server. Every row also stores the device's raw JSON (raw_json column),
+so no data is lost if a field name below is wrong; columns can be
+back-filled from raw_json later.
+"""
+
+import argparse
+import json
+import logging
+import signal
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+# Column name -> JSON key(s) to try, in order. Missing keys store NULL.
+# Radian (reported as Dev "GS"), charge controllers (Dev "CC"),
+# and FLEXnet DC (Dev "FNDC") if present.
+FIELDS = {
+    # Common
+    "batt_v": ["Batt_V"],
+    # Inverter (GS / Radian), L1 and L2 legs
+    "inv_i_l1": ["Inv_I_L1"], "inv_i_l2": ["Inv_I_L2"],
+    "chg_i_l1": ["Chg_I_L1"], "chg_i_l2": ["Chg_I_L2"],
+    "buy_i_l1": ["Buy_I_L1"], "buy_i_l2": ["Buy_I_L2"],
+    "sell_i_l1": ["Sell_I_L1"], "sell_i_l2": ["Sell_I_L2"],
+    "vac1_in_l1": ["VAC1_in_L1"], "vac1_in_l2": ["VAC1_in_L2"],
+    "vac2_in_l1": ["VAC2_in_L1"], "vac2_in_l2": ["VAC2_in_L2"],
+    "vac_out_l1": ["VAC_out_L1"], "vac_out_l2": ["VAC_out_L2"],
+    "ac_input": ["AC_Input"],
+    "ac_mode": ["AC_mode"],
+    "inv_mode": ["INV_mode"],
+    # Charge controller
+    "out_i": ["Out_I"],
+    "in_i": ["In_I"],
+    "in_v": ["In_V"],
+    "out_kwh": ["Out_kWh"],
+    "out_ah": ["Out_AH"],
+    "cc_mode": ["CC_mode"],
+    # FLEXnet DC battery monitor (if installed)
+    "soc": ["SOC"],
+    # Status flags shared by several device types
+    "aux": ["AUX"],
+    "relay": ["RELAY"],
+    "warn": ["Warn"],
+    "error": ["Error"],
+}
+
+# System-level keys in devstatus (outside "ports"), stored on the SYS row.
+SYS_FIELDS = {
+    "sys_time": ["Sys_Time"],
+    "sys_batt_v": ["Sys_Batt_V"],
+    "gateway_type": ["Gateway_Type"],
+}
+
+TEXTY = {"ac_input", "ac_mode", "inv_mode", "cc_mode", "aux", "relay",
+         "warn", "error", "gateway_type"}
+
+
+def col_type(name):
+    return "TEXT" if name in TEXTY else "REAL"
+
+
+def init_db(path):
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode=WAL")
+    cols = ",\n  ".join(
+        f"{c} {col_type(c)}" for c in list(FIELDS) + list(SYS_FIELDS))
+    db.execute(f"""
+CREATE TABLE IF NOT EXISTS readings (
+  id INTEGER PRIMARY KEY,
+  ts TEXT NOT NULL,          -- UTC ISO-8601 time of the poll
+  port INTEGER NOT NULL,     -- 0 = SYS row
+  dev TEXT NOT NULL,         -- GS, CC, FNDC, SYS ...
+  type TEXT,
+  {cols},
+  raw_json TEXT NOT NULL
+)""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_readings_ts ON readings(ts)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_readings_port_ts "
+               "ON readings(port, ts)")
+    db.commit()
+    return db
+
+
+def pick(obj, keys):
+    for k in keys:
+        if k in obj:
+            v = obj[k]
+            if isinstance(v, (list, dict)):
+                return json.dumps(v)
+            return v
+    return None
+
+
+def fetch(host, timeout):
+    url = f"http://{host}/Dev_status.cgi?&Port=0"
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def rows_from(payload, ts):
+    status = payload.get("devstatus", payload)
+    rows = []
+    sys_obj = {k: v for k, v in status.items() if k != "ports"}
+    sys_row = {"ts": ts, "port": 0, "dev": "SYS", "type": None,
+               "raw_json": json.dumps(sys_obj)}
+    for col, keys in SYS_FIELDS.items():
+        sys_row[col] = pick(sys_obj, keys)
+    rows.append(sys_row)
+    for p in status.get("ports", []) or []:
+        row = {"ts": ts, "port": int(p.get("Port", -1)),
+               "dev": str(p.get("Dev", "?")), "type": p.get("Type"),
+               "raw_json": json.dumps(p)}
+        for col, keys in FIELDS.items():
+            row[col] = pick(p, keys)
+        rows.append(row)
+    return rows
+
+
+def insert(db, rows):
+    for r in rows:
+        cols = ",".join(r)
+        qs = ",".join("?" for _ in r)
+        db.execute(f"INSERT INTO readings ({cols}) VALUES ({qs})",
+                   list(r.values()))
+    db.commit()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("host", help="Mate3S IP or hostname, e.g. 192.168.1.50")
+    ap.add_argument("-i", "--interval", type=float, default=10.0,
+                    help="seconds between polls (default 10)")
+    ap.add_argument("-d", "--db", default="mate3s.db",
+                    help="SQLite file (default mate3s.db)")
+    ap.add_argument("-t", "--timeout", type=float, default=5.0,
+                    help="HTTP timeout in seconds (default 5)")
+    ap.add_argument("--once", action="store_true",
+                    help="poll once, print rows, and exit")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    a = ap.parse_args()
+
+    logging.basicConfig(
+        level=logging.DEBUG if a.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s")
+    db = init_db(a.db)
+
+    stop = False
+
+    def handle(sig, frame):
+        nonlocal stop
+        stop = True
+    signal.signal(signal.SIGINT, handle)
+    signal.signal(signal.SIGTERM, handle)
+
+    next_t = time.monotonic()
+    while not stop:
+        ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        try:
+            rows = rows_from(fetch(a.host, a.timeout), ts)
+            insert(db, rows)
+            logging.debug("stored %d rows", len(rows))
+            if a.once:
+                for r in rows:
+                    print({k: v for k, v in r.items()
+                           if v is not None and k != "raw_json"})
+                break
+        except (urllib.error.URLError, TimeoutError, OSError,
+                json.JSONDecodeError, ValueError) as e:
+            logging.warning("poll failed: %s", e)
+            if a.once:
+                return 1
+        next_t += a.interval
+        delay = next_t - time.monotonic()
+        if delay < 0:  # fell behind; resync instead of bursting
+            next_t = time.monotonic()
+            delay = 0
+        while delay > 0 and not stop:
+            time.sleep(min(delay, 0.5))
+            delay = next_t - time.monotonic()
+    db.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
