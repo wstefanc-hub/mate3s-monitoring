@@ -10,6 +10,7 @@ lookup goes through FIELD_CANDIDATES, so a renamed field is a one-line fix.
 """
 
 import argparse
+import contextlib
 import json
 import sqlite3
 import time
@@ -115,10 +116,16 @@ class Store:
         self.table = table
         self.cols = None
 
+    @contextlib.contextmanager
     def _conn(self):
+        # sqlite3's own "with conn:" only commits; it does not close. Close
+        # here so each request releases its connection immediately.
         c = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=5)
-        c.row_factory = sqlite3.Row
-        return c
+        try:
+            c.row_factory = sqlite3.Row
+            yield c
+        finally:
+            c.close()
 
     def _detect(self, conn):
         if self.cols is not None:
