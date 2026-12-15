@@ -27,7 +27,7 @@ To try it without the Mate3S:
 - History (1 h / 6 h / 24 h / 7 d), ~300 averaged points per chart: battery V,
   SOC, PV power by controller, inverter load, charge current, grid input V.
 - Warn/Error lists from any port as a banner; a stale banner if the newest
-  poll is over 60 s old.
+  poll is over 150 s old (the poller runs every 60 s).
 - "Latest raw fields per port" lists every stored field for checking names.
 
 Current values refresh every 10 s, history every 60 s.
