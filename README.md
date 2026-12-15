@@ -9,9 +9,30 @@ controllers) on the home LAN and shows it on an internal web page.
   the poller's SQLite file.
 - [`tests/`](tests/README.md): `python3 -m unittest discover -s tests -v`
 
-Both use the Python 3 standard library only and must run on a machine on the
-same network as the Mate3S.
+Both use the Python 3 standard library only and must run on a machine that
+can reach the Mate3S.
 
-**Status:** field mappings in both parts are untested against real hardware.
-Each poller row keeps the raw JSON, so mappings can be corrected after the
-first real run. The dashboard has no login; do not expose it outside the LAN.
+**Status:** running against the real Mate3S since 2026-12-15 (Radian on
+port 1, FM80 charge controllers on ports 8 and 9, FLEXnet DC on port 10).
+All field mappings matched the real responses. The dashboard has no login; do
+not expose it outside the LAN.
+
+## Deployment (nvr-display)
+
+- Repo at `~/claude-projects/mate3s-monitoring`, database at
+  `~/.local/share/mate3s/mate3s.db`. Old data is kept; nothing prunes it
+  (about 2–3 MB a day at 60 s polling).
+- Mate3S at 192.168.53.78, reached over Tailscale (subnet route), not the
+  local network. Polling fails while that route is down.
+- Two systemd user services in `~/.config/systemd/user/`:
+  - `mate3s-poller.service`: `-i 60 -t 10 --backoff 300 --max-failures 3`.
+    After 3 failed polls in a row it exits with status 3 and systemd does not
+    restart it (`RestartPreventExitStatus=3`). Restart it by hand with
+    `systemctl --user restart mate3s-poller` once the Mate3S is reachable.
+  - `mate3s-dashboard.service`: serves http://192.168.125.56:8080/.
+- User services stop at logout unless lingering is on:
+  `sudo loginctl enable-linger wstef`. Reaching port 8080 from other machines
+  needs a ufw rule, e.g.
+  `sudo ufw allow from 192.168.125.0/24 to any port 8080 proto tcp`.
+- Logs: `journalctl --user -u mate3s-poller` (one line per poll with its
+  response time).

@@ -3,29 +3,30 @@
 Polls an Outback Mate3S (Radian 8048 + two charge controllers) and stores
 readings in SQLite. Python 3 standard library only; no installs needed.
 
-**Status: field mapping untested against real hardware.** It was checked only
-against a fake server built from the commonly documented `Dev_status.cgi`
-JSON layout. Each row also stores the device's raw JSON, so nothing is lost if
-a column mapping is wrong.
+**Status:** running against the real Mate3S since 2026-12-15 at one poll per
+minute. Each row also stores the device's raw JSON, so nothing is lost if a
+column mapping is ever wrong.
 
 ## Run
 
-Must run on a machine on the home LAN that can reach the Mate3S.
+Must run on a machine that can reach the Mate3S (here 192.168.53.78).
 
-    python3 mate3s_poll.py 192.168.1.50 --once      # single poll, prints rows
-    python3 mate3s_poll.py 192.168.1.50             # every 10 s into mate3s.db
-    python3 mate3s_poll.py 192.168.1.50 -i 30 -d /path/to/mate3s.db
+    python3 mate3s_poll.py 192.168.53.78 --once     # single poll, prints rows
+    python3 mate3s_poll.py 192.168.53.78            # every 60 s into mate3s.db
+    python3 mate3s_poll.py 192.168.53.78 -d /path/to/mate3s.db
 
-Options: `-i/--interval` seconds (default 10), `-d/--db` SQLite path
-(default `mate3s.db`), `-t/--timeout` HTTP timeout (default 5),
+Options: `-i/--interval` seconds (default 60), `-d/--db` SQLite path
+(default `mate3s.db`), `-t/--timeout` HTTP timeout (default 10),
 `--backoff` seconds to wait after a failed poll (default 300),
 `--max-failures` failed polls in a row before exiting with status 3
 (default 3, 0 = never), `--once`, `-v/--verbose`. Stops cleanly on Ctrl-C or
 SIGTERM. Only one request is ever in flight, and the next poll starts at
 least 5 s after the previous one ended.
 
-The Mate3S web server is reported to hang under frequent requests. On this
-system it runs at `-i 60 -t 10` (60 s interval, 10 s timeout).
+The Mate3S web server is reported to hang under frequent requests (a Home
+Assistant user saw dropouts at 30 s), so the defaults are deliberately slow.
+Don't poll it over Modbus at the same time. On nvr-display it runs as a
+systemd user service; see the top-level README.
 
 Data source: `http://<host>/Dev_status.cgi?&Port=0`. The Mate3S data stream
 / HTTP access may need to be enabled in the Mate3S settings.
@@ -48,16 +49,12 @@ One table, `readings`. Each poll writes one row per device port plus one
 Columns that don't apply to a device are NULL. To read a field the typed
 columns miss: `SELECT json_extract(raw_json, '$.Some_Key') FROM readings`.
 
-At 10 s with 4 rows per poll, expect roughly 35,000 rows/day.
+At 60 s with 5 rows per poll, expect about 7,200 rows (2–3 MB) a day.
 
-## First run checklist
+If a column is ever NULL that should have a value, inspect `raw_json` for the
+real key name and update `FIELDS` in the script.
 
-1. `python3 mate3s_poll.py <host> --once` and compare printed values with
-   the Mate3S screen.
-2. If a column is NULL that should have a value, inspect `raw_json` for the
-   real key name and update `FIELDS` in the script.
-
-## Checked against real hardware (2026-12-14)
+## Checked against real hardware (2026-12-14 and 2026-12-15)
 
 `sample_response.json` is one real Dev_status.cgi response from this system's
 Mate3S (Radian on port 1 as Dev "GS", FM80 charge controllers on ports 8 and 9,
@@ -65,7 +62,9 @@ FLEXnet DC on port 10). Every key in FIELDS and SYS_FIELDS matched it.
 
 Notes from that response:
 - `Warn` and `Error` are lists, `["none"]` when clear.
-- `CC_mode` is padded (`"Silent "`); the poller strips string values.
+- `CC_mode` is padded (`"Silent "`); the poller strips string values. While
+  the FM80s were charging (about 60 A) it came back as `" "` (blank), so an
+  empty mode in the database is what the Mate3S sent.
 - `Sys_Time` is the Mate3S clock's local time encoded as a Unix epoch, not UTC.
   In the sample it read one hour ahead of Pacific time. Use `ts` for timing.
 - FNDC keys beyond `SOC` (shunt currents, `Min_SOC`, `Days_since_full`,

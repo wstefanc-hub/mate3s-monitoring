@@ -5,11 +5,9 @@ Fetches http://<host>/Dev_status.cgi?&Port=0 every N seconds and writes
 one row per device (port) per poll, plus one SYS row on port 0 holding
 system-level fields. Python 3 standard library only.
 
-FIELD MAPPING IS UNTESTED against a real Mate3S. It was written from the
-commonly documented Dev_status.cgi JSON layout and checked only against a
-fake server. Every row also stores the device's raw JSON (raw_json column),
-so no data is lost if a field name below is wrong; columns can be
-back-filled from raw_json later.
+Field mapping checked against real Mate3S responses (2026-12-14/15). Every
+row also stores the device's raw JSON (raw_json column), so no data is lost
+if a field name below is ever wrong; columns can be back-filled from it.
 """
 
 import argparse
@@ -142,12 +140,12 @@ def insert(db, rows):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("host", help="Mate3S IP or hostname, e.g. 192.168.1.50")
-    ap.add_argument("-i", "--interval", type=float, default=10.0,
-                    help="seconds between polls (default 10)")
+    ap.add_argument("-i", "--interval", type=float, default=60.0,
+                    help="seconds between polls (default 60)")
     ap.add_argument("-d", "--db", default="mate3s.db",
                     help="SQLite file (default mate3s.db)")
-    ap.add_argument("-t", "--timeout", type=float, default=5.0,
-                    help="HTTP timeout in seconds (default 5)")
+    ap.add_argument("-t", "--timeout", type=float, default=10.0,
+                    help="HTTP timeout in seconds (default 10)")
     ap.add_argument("--backoff", type=float, default=300.0,
                     help="seconds to wait after a failed poll (default 300)")
     ap.add_argument("--max-failures", type=int, default=3,
