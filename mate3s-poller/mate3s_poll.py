@@ -99,6 +99,8 @@ def pick(obj, keys):
             v = obj[k]
             if isinstance(v, (list, dict)):
                 return json.dumps(v)
+            if isinstance(v, str):
+                return v.strip()  # Mate3S pads some values, e.g. "Silent "
             return v
     return None
 

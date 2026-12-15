@@ -1,0 +1,9 @@
+{"devstatus": {
+"Gateway_Type": "Mate3s","Sys_Time": 1797270825,
+"Sys_Batt_V": 53.3,
+"ports": [
+{ "Port": 1, "Dev": "GS","Type": "60Hz","Inv_I_L1": 2,"Chg_I_L1": 0,"Buy_I_L1": 0,"Sell_I_L1": 0,"VAC1_in_L1": 0,"VAC2_in_L1": 0,"VAC_out_L1": 122,"Inv_I_L2": 1,"Chg_I_L2": 0,"Buy_I_L2": 0,"Sell_I_L2": 0,"VAC1_in_L2": 0,"VAC2_in_L2": 0,"VAC_out_L2": 123,"AC_Input": "Grid","Batt_V": 53.2,"AC_mode": "NO AC","INV_mode": "Inverting","Warn": ["none"],"Error": ["none"],"AUX": "disabled","RELAY": "disabled"},
+{ "Port": 8, "Dev": "CC","Type": "FM80","Out_I": 0.0,"In_I": 0,"Batt_V": 53.2,"In_V": 39.1,"Out_kWh": 2.8,"Out_AH": 53,"CC_mode": "Silent ","Error": ["none"],"Aux_mode": "Manual","AUX": "disabled"},
+{ "Port": 9, "Dev": "CC","Type": "FM80","Out_I": 0.0,"In_I": 0,"Batt_V": 53.2,"In_V": 60.3,"Out_kWh": 16.9,"Out_AH": 311,"CC_mode": "Silent ","Error": ["none"],"Aux_mode": "Manual","AUX": "disabled"},
+{ "Port": 10, "Dev": "FNDC","Enabled": ["A","B","C"],"Shunt_A_I":  -9.9,"Shunt_A_AH": -20,"Shunt_A_kWh":  -1.110,"Shunt_B_I":  0.0,"Shunt_B_AH": 0,"Shunt_B_kWh":  0.000,"Shunt_C_I":  0.0,"Shunt_C_AH": 3,"Shunt_C_kWh":  0.190,"SOC": 98,"Min_SOC": 76,"Days_since_full": 0.0,"CHG_parms_met": false,"In_AH_today": 375,"Out_AH_today": 216,"In_kWh_today":  20.380,"Out_kWh_today":  11.690,"Net_CFC_AH": -17,"Net_CFC_kWh": -0.920,"Batt_V": 53.3,"Batt_temp": "###","Aux_mode": "manual","AUX": "disabled"}
+]}}

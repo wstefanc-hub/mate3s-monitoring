@@ -50,3 +50,18 @@ At 10 s with 4 rows per poll, expect roughly 35,000 rows/day.
    the Mate3S screen.
 2. If a column is NULL that should have a value, inspect `raw_json` for the
    real key name and update `FIELDS` in the script.
+
+## Checked against real hardware (2026-12-14)
+
+`sample_response.json` is one real Dev_status.cgi response from this system's
+Mate3S (Radian on port 1 as Dev "GS", FM80 charge controllers on ports 8 and 9,
+FLEXnet DC on port 10). Every key in FIELDS and SYS_FIELDS matched it.
+
+Notes from that response:
+- `Warn` and `Error` are lists, `["none"]` when clear.
+- `CC_mode` is padded (`"Silent "`); the poller strips string values.
+- `Sys_Time` is the Mate3S clock's local time encoded as a Unix epoch, not UTC.
+  In the sample it read one hour ahead of Pacific time. Use `ts` for timing.
+- FNDC keys beyond `SOC` (shunt currents, `Min_SOC`, `Days_since_full`,
+  `In_kWh_today`, `Out_kWh_today`, `Net_CFC_*`, `Batt_temp`) and `Aux_mode`
+  have no column; they are kept in `raw_json`.

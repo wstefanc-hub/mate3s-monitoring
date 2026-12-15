@@ -268,6 +268,9 @@ def summarize(rows):
                     v = json.loads(v)
                 except ValueError:
                     pass
+            if isinstance(v, list):
+                # Real Mate3S sends ["none"] when there is nothing to report.
+                v = [x for x in v if str(x).strip().lower() not in ("", "none")]
             if v and v not in ([], "", "0", 0, "none", "None"):
                 warnings.append({"port": d["_port"], "dev": d["_dev"], "kind": key,
                                  "value": v})
