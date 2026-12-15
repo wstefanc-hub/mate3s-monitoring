@@ -10,7 +10,8 @@ and insert code, filled from the captured response in
 
 - `test_dashboard_api.py`: `/api/current` and `/api/history` (every range
   button, clamping, bucket averaging), Warn/Error alerts including `["none"]`,
-  trimming of padded strings, empty database, routing, read-only DB access.
+  trimming of padded strings, empty database, routing, read-only DB access,
+  connections closed after each request.
 - `test_dashboard_page.py`: runs the script in `dashboard/index.html` under
   Node with a small fake DOM (`page_harness.js`), feeds it real API output,
   clicks each range button, and checks what was drawn: chart lines on every

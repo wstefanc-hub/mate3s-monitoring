@@ -275,6 +275,40 @@ class Routing(unittest.TestCase):
         self.assertEqual(ctype, "application/json")
         json.loads(body)
 
+    def test_connections_are_closed(self):
+        # Regression: _conn() was used as "with sqlite3.connect() as c", which
+        # never closed, leaving one connection per request for the GC.
+        opened = []
+        real = dashboard.sqlite3.connect
+
+        def tracking(*a, **k):
+            c = real(*a, **k)
+            opened.append(c)
+            return c
+        self.db.add_poll(time.time() - 10)
+        store = self.db.store()
+        with mock.patch.object(dashboard.sqlite3, "connect", tracking):
+            dashboard.current(store)
+            dashboard.history(store, 1)
+            dashboard.history(store, 168)
+        self.assertEqual(len(opened), 3)
+        for c in opened:
+            with self.assertRaisesRegex(dashboard.sqlite3.ProgrammingError, "closed",
+                                        msg="connection left open"):
+                c.execute("SELECT 1")
+
+    def test_no_resource_warnings(self):
+        import gc
+        import warnings
+        self.db.add_poll(time.time() - 10)
+        store = self.db.store()
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always", ResourceWarning)
+            dashboard.current(store)
+            dashboard.history(store, 1)
+            gc.collect()
+        self.assertEqual([str(x.message) for x in w if issubclass(x.category, ResourceWarning)], [])
+
     def test_database_is_opened_read_only(self):
         store = self.db.store()
         with store._conn() as conn:
