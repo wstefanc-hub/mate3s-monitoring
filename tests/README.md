@@ -17,4 +17,4 @@ and insert code, filled from the captured response in
   clicks each range button, and checks what was drawn: chart lines on every
   range (regression test for the blank 1 h charts, fixed in 13bfc05), line
   breaks at a poller outage, the 150 s stale banner, alert banner, trimmed
-  mode text. Needs `node` 18+ on PATH (no npm packages); skipped without it.
+  mode text, battery/SOC reference lines, generator labels. Needs `node` 18+ on PATH (no npm packages); skipped without it.

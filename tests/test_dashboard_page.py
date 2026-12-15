@@ -91,6 +91,35 @@ class ChartsWithContinuousPolls(unittest.TestCase):
         self.assertIn("5 min", self.out["ranges"]["24"]["bucket"])
 
 
+    def _chart(self, h, prefix):
+        return next(c for c in self.out["ranges"][h]["charts"] if c["title"].startswith(prefix))
+
+    def test_battery_voltage_reference_lines(self):
+        # Setpoints from the Mate3S CONFIG.XML snapshot (2026-12-15).
+        want = ["Absorb 54.8 (CC)", "Absorb 54.4 (Radian)", "Float 54.0",
+                "Re-bulk 50.8", "Low batt cut-out 49.6"]
+        for h in RANGES:
+            refs = self._chart(h, "Battery voltage")["refs"]
+            with self.subTest(range=h):
+                self.assertEqual([r["label"] for r in refs], want)
+                ys = [r["y"] for r in refs]
+                self.assertEqual(ys, sorted(ys), "higher volts must be drawn higher")
+                for y in ys:  # inside the plot area (viewBox 190 high, margins 8/22)
+                    self.assertTrue(8 - 0.01 <= y <= 168 + 0.01, y)
+                self.assertEqual(refs[-1]["kind"], "crit")
+
+    def test_soc_reference_lines(self):
+        refs = self._chart("24", "State of charge")["refs"]
+        self.assertEqual([(r["label"], r["kind"]) for r in refs],
+                         [("Low SOC warning 20%", "warn"), ("Low SOC error 10%", "crit")])
+        self.assertLess(refs[0]["y"], refs[1]["y"])
+
+    def test_other_charts_have_no_reference_lines(self):
+        for c in self.out["ranges"]["24"]["charts"]:
+            if not c["title"].startswith(("Battery voltage", "State of charge")):
+                self.assertEqual(c["refs"], [], c["title"])
+
+
 @unittest.skipUnless(NODE, "node not on PATH")
 class ChartsWithOutage(unittest.TestCase):
     """A 20 min poller outage must still break the line on 1 h and 6 h."""
@@ -155,6 +184,16 @@ class StatusAndAlerts(unittest.TestCase):
         self.assertIn("Port 9 CC: Over Temp", a)
         self.assertNotIn("none", a.lower().replace("display:none", ""))
 
+    def test_generator_labels(self):
+        # Both Radian AC inputs are generators on this install; no "grid" wording.
+        s = self.out["status"][0]
+        self.assertIn("Generators", s["tiles"])
+        self.assertIn(">Off<", s["tiles"])
+        self.assertIn("Gen 1 in (AC1)", s["cards"])
+        self.assertIn("Gen 2 in (AC2)", s["cards"])
+        self.assertIn("input AC1 (Gen 1)", s["cards"])
+        self.assertNotIn("grid", (s["tiles"] + s["cards"]).lower())
+
     def test_trimmed_mode_text_on_page(self):
         cards = self.out["status"][0]["cards"]
         self.assertIn("· Silent<", cards)
@@ -175,3 +214,17 @@ class EmptyDatabasePage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(NODE, "node not on PATH")
+class GeneratorRunning(unittest.TestCase):
+    def test_gen2_on(self):
+        with TempDB() as db:
+            def gen2(p):
+                port_obj(p, 1).update({"VAC2_in_L1": 121, "VAC2_in_L2": 120, "AC_Input": "Gen"})
+            db.add_poll(time.time() - 10, mutate=gen2)
+            out = run_page(fixture_from(db.path))
+        s = out["status"][0]
+        self.assertIn(">Gen 2 on<", s["tiles"])
+        self.assertIn("AC2 121 V", s["tiles"])
+        self.assertIn("input AC2 (Gen 2)", s["cards"])

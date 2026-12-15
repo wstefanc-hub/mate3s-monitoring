@@ -74,7 +74,9 @@ function charts() {
     const svg = box.children[0];
     const title = (box.innerHTML.match(/<h3>(.*?)(<span|<\/h3>)/) || [])[1];
     const paths = [...svg.innerHTML.matchAll(/<path class="line"[^>]* d="([^"]*)"/g)].map((m) => m[1]);
-    return { title, empty: /No data in this range/.test(svg.innerHTML), paths };
+    const refs = [...svg.innerHTML.matchAll(/<line class="ref (\w+)"[^>]* y1="([^"]*)"[^>]*><title>([^<]*)<\/title>/g)]
+      .map((m) => ({ kind: m[1], y: Number(m[2]), label: m[3] }));
+    return { title, empty: /No data in this range/.test(svg.innerHTML), paths, refs };
   });
 }
 

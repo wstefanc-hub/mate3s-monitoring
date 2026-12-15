@@ -39,9 +39,9 @@ FIELD_CANDIDATES = {
     "buy_i_l2":    ["Buy_I_L2", "buy_i_l2"],
     "sell_i_l1":   ["Sell_I_L1", "sell_i_l1"],
     "sell_i_l2":   ["Sell_I_L2", "sell_i_l2"],
-    "vac1_in_l1":  ["VAC1_in_L1", "vac1_in_l1"],   # grid input on Radian
+    "vac1_in_l1":  ["VAC1_in_L1", "vac1_in_l1"],   # AC1: generator 1
     "vac1_in_l2":  ["VAC1_in_L2", "vac1_in_l2"],
-    "vac2_in_l1":  ["VAC2_in_L1", "vac2_in_l1"],   # generator input
+    "vac2_in_l1":  ["VAC2_in_L1", "vac2_in_l1"],   # AC2: generator 2
     "vac2_in_l2":  ["VAC2_in_L2", "vac2_in_l2"],
     "vac_out_l1":  ["VAC_out_L1", "vac_out_l1"],
     "vac_out_l2":  ["VAC_out_L2", "vac_out_l2"],
@@ -260,8 +260,9 @@ def summarize(rows):
         s.update({
             "inv_i": inv, "chg_i": chg, "buy_i": buy, "sell_i": sell,
             "vac_out_l1": vout[0], "vac_out_l2": vout[1],
-            "grid_v_l1": fn(gs, "vac1_in_l1"), "grid_v_l2": fn(gs, "vac1_in_l2"),
-            "gen_v_l1": fn(gs, "vac2_in_l1"), "gen_v_l2": fn(gs, "vac2_in_l2"),
+            # Both Radian AC inputs are generators on this install.
+            "ac1_v_l1": fn(gs, "vac1_in_l1"), "ac1_v_l2": fn(gs, "vac1_in_l2"),
+            "ac2_v_l1": fn(gs, "vac2_in_l1"), "ac2_v_l2": fn(gs, "vac2_in_l2"),
             "load_w": load_w,
             "ac_input": f(gs, "ac_input"), "ac_mode": f(gs, "ac_mode"),
             "inv_mode": f(gs, "inv_mode"),
@@ -287,7 +288,7 @@ def summarize(rows):
 
 
 HISTORY_KEYS = ["batt_v", "soc", "pv_w", "cc_out_i", "inv_i", "chg_i", "buy_i",
-                "load_w", "grid_v_l1", "grid_v_l2"]
+                "load_w", "ac1_v_l1", "ac1_v_l2", "ac2_v_l1", "ac2_v_l2"]
 
 
 NUMERIC_FIELDS = ["sys_batt_v", "batt_v", "inv_i_l1", "inv_i_l2", "chg_i_l1", "chg_i_l2",

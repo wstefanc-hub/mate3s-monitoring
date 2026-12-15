@@ -64,6 +64,11 @@ th { font-weight: 600; }
 .chart svg text { fill: var(--text-secondary); font-size: 11px; }
 .chart .gridline { stroke: var(--grid); stroke-width: 1; }
 .chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .ref { stroke-width: 1; stroke-dasharray: 4 3; }
+.chart .ref.info { stroke: var(--text-secondary); }
+.chart .ref.warn { stroke: var(--warning); }
+.chart .ref.crit { stroke: var(--critical); }
+.chart svg text.reflabel { font-size: 10px; paint-order: stroke; stroke: var(--surface-1); stroke-width: 3px; stroke-linejoin: round; }
 .chart .cross { stroke: var(--text-secondary); stroke-width: 1; }
 .chart .dot { stroke: var(--surface-1); stroke-width: 2; }
 .chart .empty { fill: var(--text-secondary); font-size: 13px; }
@@ -138,8 +143,12 @@ function renderCurrent(c) {
      <span>Port ${a.port} ${esc(a.dev)}: ${esc(Array.isArray(a.value) ? a.value.join(", ") : a.value)}</span></div>`).join("");
 
   const ccs = c.cc || [];
-  const grid = [c.grid_v_l1, c.grid_v_l2];
-  const gridUp = grid.some((v) => v > 90);
+  // Both Radian AC inputs are generators on this install (AC1 = Gen 1, AC2 = Gen 2).
+  const up = (a, b) => [a, b].some((v) => v > 90);
+  const gen1 = up(c.ac1_v_l1, c.ac1_v_l2), gen2 = up(c.ac2_v_l1, c.ac2_v_l2);
+  const genState = gen1 && gen2 ? "Both on" : gen1 ? "Gen 1 on" : gen2 ? "Gen 2 on" : "Off";
+  // The Radian names AC1 "Grid" and AC2 "Gen" in ac_input regardless of what is wired.
+  const inputName = { Grid: "AC1 (Gen 1)", Gen: "AC2 (Gen 2)" }[c.ac_input] ?? c.ac_input;
   $("#tiles").innerHTML = [
     tile("Battery voltage", fmt(c.batt_v), "V", "System battery V (SYS row)"),
     tile("State of charge", c.soc == null ? "–" : fmt(c.soc, 0), c.soc == null ? "" : "%",
@@ -147,8 +156,8 @@ function renderCurrent(c) {
     tile("PV to battery", fmtW(c.pv_w), "", ccs.map((x) => `CC${x.port}: ${fmt(x.pv_v, 0)} V in`).join(" · "), true),
     tile("Charge current", fmt(c.cc_out_i), "A DC", `Inverter charger: ${fmt(c.chg_i)} A AC`),
     tile("Inverter load", fmtW(c.load_w), "", `Inverting ${fmt(c.inv_i)} A AC · ${esc(c.inv_mode ?? "–")}`, true),
-    tile("Grid input", gridUp ? "Present" : "Absent", "",
-         `L1 ${fmt(c.grid_v_l1, 0)} V · L2 ${fmt(c.grid_v_l2, 0)} V · Buy ${fmt(c.buy_i)} A · ${esc(c.ac_mode ?? "–")}`),
+    tile("Generators", genState, "",
+         `AC1 ${fmt(c.ac1_v_l1, 0)} V · AC2 ${fmt(c.ac2_v_l1, 0)} V · AC in ${fmt(c.buy_i)} A · ${esc(c.ac_mode ?? "–")}`),
   ].join("");
 
   const ccCards = ccs.map((x, i) => `<div class="box card">
@@ -159,13 +168,13 @@ function renderCurrent(c) {
       <tr><td>Today</td><td colspan="2">${fmt(x.kwh_today)} kWh</td></tr>
     </table></div>`);
   const inv = `<div class="box card">
-    <h3>Radian 8048 <span class="mode">${esc(c.inv_mode ?? "–")} · ${esc(c.ac_mode ?? "–")} · input ${esc(c.ac_input ?? "–")}</span></h3>
+    <h3>Radian 8048 <span class="mode">${esc(c.inv_mode ?? "–")} · ${esc(c.ac_mode ?? "–")} · input ${esc(inputName ?? "–")}</span></h3>
     <table>
       <tr><th></th><th>L1</th><th>L2</th></tr>
-      <tr><td>Grid in (AC1)</td><td>${fmt(c.grid_v_l1, 0)} V</td><td>${fmt(c.grid_v_l2, 0)} V</td></tr>
-      <tr><td>Gen in (AC2)</td><td>${fmt(c.gen_v_l1, 0)} V</td><td>${fmt(c.gen_v_l2, 0)} V</td></tr>
+      <tr><td>Gen 1 in (AC1)</td><td>${fmt(c.ac1_v_l1, 0)} V</td><td>${fmt(c.ac1_v_l2, 0)} V</td></tr>
+      <tr><td>Gen 2 in (AC2)</td><td>${fmt(c.ac2_v_l1, 0)} V</td><td>${fmt(c.ac2_v_l2, 0)} V</td></tr>
       <tr><td>Output</td><td>${fmt(c.vac_out_l1, 0)} V</td><td>${fmt(c.vac_out_l2, 0)} V</td></tr>
-      <tr><td>Inverter / charger / buy / sell</td><td colspan="2">${fmt(c.inv_i)} / ${fmt(c.chg_i)} / ${fmt(c.buy_i)} / ${fmt(c.sell_i)} A</td></tr>
+      <tr><td>Inverter / charger / AC in / sell</td><td colspan="2">${fmt(c.inv_i)} / ${fmt(c.chg_i)} / ${fmt(c.buy_i)} / ${fmt(c.sell_i)} A</td></tr>
     </table></div>`;
   $("#cards").innerHTML = (c.inv_ts ? inv : "") + ccCards.join("");
 
@@ -175,6 +184,22 @@ function renderCurrent(c) {
 }
 
 // ---------------------------------------------------------------- charts
+// Reference lines from the Mate3S CONFIG.XML snapshot of 2026-12-15 (the file
+// stores volts in tenths: 544 = 54.4 V). Update here if settings change.
+const REFS = {
+  batt_v: [
+    { v: 54.8, label: "Absorb 54.8 (CC)", kind: "info" },
+    { v: 54.4, label: "Absorb 54.4 (Radian)", kind: "info" },
+    { v: 54.0, label: "Float 54.0", kind: "info" },
+    { v: 50.8, label: "Re-bulk 50.8", kind: "warn" },
+    { v: 49.6, label: "Low batt cut-out 49.6", kind: "crit" },
+  ],
+  soc: [
+    { v: 20, label: "Low SOC warning 20%", kind: "warn" },
+    { v: 10, label: "Low SOC error 10%", kind: "crit" },
+  ],
+};
+
 // series: [{name, color, points:[[t,v],...]}]
 function lineChart(title, unit, series, opts = {}) {
   const box = document.createElement("div");
@@ -196,6 +221,8 @@ function lineChart(title, unit, series, opts = {}) {
   let v0 = Math.min(...all.map((p) => p[1])), v1 = Math.max(...all.map((p) => p[1]));
   if (opts.zero) v0 = Math.min(0, v0);
   if (opts.max != null) v1 = Math.max(v1, opts.max);
+  const refs = opts.refs || [];
+  for (const r of refs) { v0 = Math.min(v0, r.v); v1 = Math.max(v1, r.v); }
   if (v1 - v0 < 1e-9) { v1 += 1; if (!(opts.zero && v0 >= 0)) v0 -= 1; }
   // Nice ticks: step of 1, 2, 2.5 or 5 x 10^n, about 4 intervals.
   const raw = (v1 - v0) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -215,6 +242,21 @@ function lineChart(title, unit, series, opts = {}) {
     const t = t0 + (t1 - t0) * i / 4;
     g += `<text x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === 4 ? "end" : "middle"}">${new Date(t * 1000).toLocaleString([], withDate ? { weekday: "short", hour: "2-digit" } : { hour: "2-digit", minute: "2-digit" })}</text>`;
   }
+  // Reference lines go under the data. Lines closer than 12 px share one
+  // label, written above the top line of the group at the right end.
+  const sorted = [...refs].sort((a, b) => b.v - a.v);
+  const groups = []; let refLabels = "";
+  for (const r of sorted) {
+    const last = groups[groups.length - 1];
+    if (last && y(r.v) - y(last[last.length - 1].v) < 12) last.push(r); else groups.push([r]);
+  }
+  for (const grp of groups) {
+    for (const r of grp) {
+      const yy = y(r.v).toFixed(1);
+      g += `<line class="ref ${r.kind}" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"><title>${esc(r.label)}</title></line>`;
+    }
+    refLabels += `<text class="reflabel" x="${W - m.r - 2}" y="${(y(grp[0].v) - 3).toFixed(1)}" text-anchor="end">${esc(grp.map((r) => r.label).join(" · "))}</text>`;
+  }
   // Break the line across gaps longer than 3 buckets or 3 typical point
   // spacings, whichever is larger (poller down). Buckets can be shorter than
   // the poll interval (1 h view: 12 s buckets, 60 s polls), so the spacing
@@ -229,6 +271,7 @@ function lineChart(title, unit, series, opts = {}) {
     for (const [t, v] of s.points) { d += (prev === null || t - prev > gap ? "M" : "L") + x(t).toFixed(1) + " " + y(v).toFixed(1); prev = t; }
     g += `<path class="line" stroke="${s.color}" d="${d}"/>`;
   }
+  g += refLabels;  // labels over the data so they stay readable
   g += `<line class="cross" y1="${m.t}" y2="${H - m.b}" visibility="hidden"/>`;
   g += shown.map((s) => `<circle class="dot" r="4" fill="${s.color}" visibility="hidden"/>`).join("");
   g += `<rect x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent"/>`;
@@ -266,8 +309,8 @@ function renderHistory(h) {
   const one = (name, key) => [{ name, color: c1, points: S[key] || [] }];
   const ccPorts = Object.keys(h.cc_w || {}).sort((a, b) => a - b);
   const charts = [
-    lineChart("Battery voltage", "V", one("Battery", "batt_v"), { bucket: b, digits: 2 }),
-    lineChart("State of charge", "%", one("SOC", "soc"), { bucket: b, zero: true, max: 100, digits: 0 }),
+    lineChart("Battery voltage", "V", one("Battery", "batt_v"), { bucket: b, digits: 2, refs: REFS.batt_v }),
+    lineChart("State of charge", "%", one("SOC", "soc"), { bucket: b, zero: true, max: 100, digits: 0, refs: REFS.soc }),
     lineChart("PV to battery, by controller", "W", ccPorts.map((p, i) => ({
       name: `Charge controller ${i + 1} (port ${p})`, short: `CC${i + 1}`, color: i ? c2 : c1, points: h.cc_w[p] })),
       { bucket: b, zero: true, watts: true, guess: true }),
@@ -276,9 +319,9 @@ function renderHistory(h) {
       { name: "Charge controllers, total (DC)", short: "CC", color: c1, points: S.cc_out_i || [] },
       { name: "Inverter charger (AC)", short: "Inv", color: c2, points: S.chg_i || [] }],
       { bucket: b, zero: true }),
-    lineChart("Grid input voltage", "V", [
-      { name: "L1", short: "L1", color: c1, points: S.grid_v_l1 || [] },
-      { name: "L2", short: "L2", color: c2, points: S.grid_v_l2 || [] }],
+    lineChart("Generator input voltage (L1)", "V", [
+      { name: "Gen 1 (AC1)", short: "Gen 1", color: c1, points: S.ac1_v_l1 || [] },
+      { name: "Gen 2 (AC2)", short: "Gen 2", color: c2, points: S.ac2_v_l1 || [] }],
       { bucket: b, zero: true, digits: 0 }),
   ];
   $("#charts").replaceChildren(...charts);

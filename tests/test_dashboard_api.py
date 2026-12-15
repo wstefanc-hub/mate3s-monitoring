@@ -145,7 +145,7 @@ class HistoryEndpoint(unittest.TestCase):
                 for v in (x[1] for x in pts):
                     self.assertTrue(52.0 <= v <= 53.0, v)
                 for key in ("soc", "pv_w", "cc_out_i", "inv_i", "chg_i", "buy_i",
-                            "load_w", "grid_v_l1", "grid_v_l2"):
+                            "load_w", "ac1_v_l1", "ac1_v_l2", "ac2_v_l1", "ac2_v_l2"):
                     self.assertEqual(len(h["series"][key]), len(pts), key)
                 self.assertEqual(sorted(h["cc_w"]), ["8", "9"])
 

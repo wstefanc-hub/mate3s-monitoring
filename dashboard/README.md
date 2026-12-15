@@ -23,14 +23,21 @@ To try it without the Mate3S:
 
 ## What it shows
 
-- Now: battery V, SOC, PV to battery, charge current, inverter load, grid input.
+- Now: battery V, SOC, PV to battery, charge current, inverter load, generators.
 - Devices: Radian per-leg volts/currents and modes; each charge controller's
   PV V/I, output A, mode, kWh today.
 - History (1 h / 6 h / 24 h / 7 d), ~300 averaged points per chart: battery V,
-  SOC, PV power by controller, inverter load, charge current, grid input V.
+  SOC, PV power by controller, inverter load, charge current, generator input V (L1 of each).
   At 60 s polling the 1 h and 6 h views show every poll; 24 h averages into
   about 5-minute points and 7 d into about 34-minute points. Lines break only
   at gaps longer than 3 buckets or 3 typical poll spacings.
+- Reference lines (dashed) from the Mate3S settings (CONFIG.XML, 2026-12-15),
+  kept in `REFS` near the top of the script in `index.html`. Battery voltage:
+  absorb 54.8 V (charge controllers) and 54.4 V (Radian), float 54.0 V,
+  re-bulk 50.8 V, low-battery cut-out 49.6 V. SOC: low warning 20%, error
+  10%. The voltage axis always spans these, so normal variation looks flatter
+  than before. They are not re-read from the Mate3S; update `REFS` if the
+  settings change.
 - Warn/Error lists from any port as a banner; a stale banner if the newest
   poll is over 150 s old (the poller runs every 60 s).
 - "Latest raw fields per port" lists every stored field for checking names.
@@ -52,12 +59,12 @@ Values with an "estimate" badge are calculated, not reported by the Mate3S:
 - Inverter load W = sum over legs of `VAC_out` x max(`Inv_I` + `Buy_I` - `Chg_I`, 0).
   It ignores power factor.
 
-AC inputs, per the owner: the Radian's AC1 is wired to the grid (`VAC1_in`)
-and AC2 to the generator (`VAC2_in`). The Mate3S settings (CONFIG.XML,
-checked 2026-12-15) don't match this: they list the system as Off Grid and
-both inputs as `Generator` (AC1 100 A, AC2 160 A, input priority Gen). The
-dashboard follows the wiring. Both inputs read 0 V so far because there has
-been no AC input.
+AC inputs: on this install both Radian inputs are generators, AC1 = Gen 1
+(`VAC1_in`) and AC2 = Gen 2 (`VAC2_in`), matching the Mate3S settings
+(CONFIG.XML: system type Off Grid, both inputs `Generator`). The Radian still
+reports the selected input as `Grid` (AC1) or `Gen` (AC2) in `AC_Input`; the
+page shows these as AC1/AC2. A generator counts as on when either leg reads
+over 90 V. "AC in" is the Radian's `Buy_I`.
 
 Naive (no time zone) timestamps would be read as UTC; the poller writes
 `+00:00`.
