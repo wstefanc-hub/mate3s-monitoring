@@ -155,6 +155,8 @@ class Store:
                     d = {**{k: v for k, v in d.items() if k != raw}, **parsed}
             except (TypeError, ValueError):
                 pass
+        # The Mate3S pads some strings (e.g. "Silent "); strip them for display.
+        d = {k: v.strip() if isinstance(v, str) else v for k, v in d.items()}
         d["_ts"] = _to_epoch(d.get(self.cols["ts"]))
         d["_port"] = int(_num(d.get(self.cols["port"])) or 0)
         dev = d.get(self.cols["dev"]) if self.cols["dev"] else None
