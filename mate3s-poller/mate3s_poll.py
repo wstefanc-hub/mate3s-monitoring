@@ -148,6 +148,11 @@ def main():
                     help="SQLite file (default mate3s.db)")
     ap.add_argument("-t", "--timeout", type=float, default=5.0,
                     help="HTTP timeout in seconds (default 5)")
+    ap.add_argument("--backoff", type=float, default=300.0,
+                    help="seconds to wait after a failed poll (default 300)")
+    ap.add_argument("--max-failures", type=int, default=3,
+                    help="exit with status 3 after this many failed polls in "
+                         "a row (default 3; 0 = never)")
     ap.add_argument("--once", action="store_true",
                     help="poll once, print rows, and exit")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -166,31 +171,46 @@ def main():
     signal.signal(signal.SIGINT, handle)
     signal.signal(signal.SIGTERM, handle)
 
-    next_t = time.monotonic()
+    # One request at a time (single thread). A failure waits --backoff
+    # before the next try; --max-failures in a row stops the poller so a
+    # struggling Mate3S isn't kept under load. Never retries immediately.
+    failures = 0
     while not stop:
         ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        start = time.monotonic()
         try:
             rows = rows_from(fetch(a.host, a.timeout), ts)
+            if len(rows) < 2:
+                raise ValueError("response had no device ports")
             insert(db, rows)
-            logging.debug("stored %d rows", len(rows))
+            logging.info("poll ok in %.2f s, %d rows",
+                         time.monotonic() - start, len(rows))
+            if failures:
+                logging.info("recovered after %d failed poll(s)", failures)
+            failures = 0
             if a.once:
                 for r in rows:
                     print({k: v for k, v in r.items()
                            if v is not None and k != "raw_json"})
                 break
+            wait = a.interval
         except (urllib.error.URLError, TimeoutError, OSError,
                 json.JSONDecodeError, ValueError) as e:
-            logging.warning("poll failed: %s", e)
+            failures += 1
+            logging.warning("poll failed after %.2f s (%d in a row): %s",
+                            time.monotonic() - start, failures, e)
             if a.once:
                 return 1
-        next_t += a.interval
-        delay = next_t - time.monotonic()
-        if delay < 0:  # fell behind; resync instead of bursting
-            next_t = time.monotonic()
-            delay = 0
-        while delay > 0 and not stop:
-            time.sleep(min(delay, 0.5))
-            delay = next_t - time.monotonic()
+            if a.max_failures and failures >= a.max_failures:
+                logging.error("%d failed polls in a row; stopping", failures)
+                db.close()
+                return 3
+            wait = max(a.backoff, a.interval)
+        # Measured from the start of this poll, but always at least 5 s
+        # after it ended, so a slow response can't cause back-to-back calls.
+        next_t = max(start + wait, time.monotonic() + 5)
+        while not stop and time.monotonic() < next_t:
+            time.sleep(min(next_t - time.monotonic(), 0.5))
     db.close()
     return 0
 

@@ -18,8 +18,14 @@ Must run on a machine on the home LAN that can reach the Mate3S.
 
 Options: `-i/--interval` seconds (default 10), `-d/--db` SQLite path
 (default `mate3s.db`), `-t/--timeout` HTTP timeout (default 5),
-`--once`, `-v/--verbose`. Stops cleanly on Ctrl-C or SIGTERM. A failed poll
-is logged and the loop continues.
+`--backoff` seconds to wait after a failed poll (default 300),
+`--max-failures` failed polls in a row before exiting with status 3
+(default 3, 0 = never), `--once`, `-v/--verbose`. Stops cleanly on Ctrl-C or
+SIGTERM. Only one request is ever in flight, and the next poll starts at
+least 5 s after the previous one ended.
+
+The Mate3S web server is reported to hang under frequent requests. On this
+system it runs at `-i 60 -t 10` (60 s interval, 10 s timeout).
 
 Data source: `http://<host>/Dev_status.cgi?&Port=0`. The Mate3S data stream
 / HTTP access may need to be enabled in the Mate3S settings.
