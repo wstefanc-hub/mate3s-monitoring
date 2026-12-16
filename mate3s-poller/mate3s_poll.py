@@ -234,10 +234,10 @@ def main():
     ap.add_argument("-t", "--timeout", type=float, default=10.0,
                     help="HTTP timeout in seconds (default 10)")
     ap.add_argument("--backoff", type=float, default=300.0,
-                    help="seconds to wait after a failed poll (default 300)")
+                    help="seconds to wait after a failed request (default 300)")
     ap.add_argument("--max-failures", type=int, default=3,
-                    help="exit with status 3 after this many failed polls in "
-                         "a row (default 3; 0 = never)")
+                    help="exit with status 3 after this many failed requests "
+                         "in a row (default 3; 0 = never)")
     ap.add_argument("--config-interval", type=float, default=86400.0,
                     help="seconds between CONFIG.XML fetches, first one at "
                          "start (default 86400; 0 = never)")

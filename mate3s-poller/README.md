@@ -3,8 +3,8 @@
 Polls an Outback Mate3S (Radian 8048 + two charge controllers) and stores
 readings in SQLite. Python 3 standard library only; no installs needed.
 
-**Status:** running against the real Mate3S since 2026-12-15 at one poll per
-minute. Each row also stores the device's raw JSON, so nothing is lost if a
+**Status:** running against the real Mate3S since 2026-12-15 (one poll per
+minute; every 30 s on nvr-display since 2026-12-16). Each row also stores the device's raw JSON, so nothing is lost if a
 column mapping is ever wrong.
 
 ## Run
@@ -13,18 +13,63 @@ Must run on a machine that can reach the Mate3S (here 192.168.53.78).
 
     python3 mate3s_poll.py 192.168.53.78 --once     # single poll, prints rows
     python3 mate3s_poll.py 192.168.53.78            # every 60 s into mate3s.db
+    python3 mate3s_poll.py 192.168.53.78 -i 30      # every 30 s
     python3 mate3s_poll.py 192.168.53.78 -d /path/to/mate3s.db
 
-Options: `-i/--interval` seconds (default 60), `-d/--db` SQLite path
-(default `mate3s.db`), `-t/--timeout` HTTP timeout (default 10),
-`--backoff` seconds to wait after a failed poll (default 300),
-`--max-failures` failed requests in a row before exiting with status 3
-(default 3, 0 = never), `--config-interval` seconds between `CONFIG.XML`
-fetches (default 86400, first one at start; 0 = never), `--batt-interval`
-seconds between `Dev_batt.cgi` fetches (default 1800; 0 = never), `--once`
-(one `Dev_status.cgi` poll only), `-v/--verbose`. Stops cleanly on Ctrl-C or
-SIGTERM. Only one request is ever in flight, and the next poll starts at
-least 5 s after the previous one ended.
+## Arguments
+
+    python3 mate3s_poll.py [options] HOST
+
+| Argument | Default | What it does |
+|---|---|---|
+| `HOST` (required) | | Mate3S IP address or hostname, e.g. `192.168.53.78`. A port can be added (`host:8080`). |
+| `-i`, `--interval SECONDS` | `60` | Time between `Dev_status.cgi` polls, measured from the start of one poll to the start of the next. Decimals allowed. nvr-display runs at `30` since 2026-12-16. |
+| `-d`, `--db PATH` | `mate3s.db` | SQLite file to write. Created, with its tables, if missing. |
+| `-t`, `--timeout SECONDS` | `10` | HTTP timeout for each request (polls and the `CONFIG.XML` / `Dev_batt.cgi` fetches). |
+| `--backoff SECONDS` | `300` | Wait after any failed request before the next poll. The actual wait is the larger of this and `--interval`. |
+| `--max-failures N` | `3` | Exit with status 3 after N failed requests in a row. `0` = never exit. The count resets only when a poll and its extra fetch (if any) both succeed. |
+| `--config-interval SECONDS` | `86400` | Fetch `CONFIG.XML` (settings) after the first good poll, then this often. `0` = never. |
+| `--batt-interval SECONDS` | `1800` | Fetch `Dev_batt.cgi` (battery V min/max) this often. The first one follows the first good poll that is not followed by `CONFIG.XML` (normally the second poll). `0` = never. |
+| `--once` | off | Poll `Dev_status.cgi` once, store and print the rows, and exit. No `CONFIG.XML` or `Dev_batt.cgi` request. |
+| `-v`, `--verbose` | off | Debug-level logging. |
+| `-h`, `--help` | | Print the usage and exit. |
+
+There is also a hidden `--extra-gap SECONDS` (default `2`): the pause
+between a poll and the `CONFIG.XML` / `Dev_batt.cgi` request that follows it.
+It is there for tests; leave it alone.
+
+Timing rules that hold whatever the arguments: only one request is ever in
+flight; the next poll starts at least 5 s after the previous request ended,
+even if `--interval` is shorter; a failure is never retried immediately.
+
+Exit status: `0` stopped by Ctrl-C or SIGTERM (it finishes the current
+request first), `1` the `--once` poll failed, `2` bad arguments, `3` gave up
+after `--max-failures` failures in a row. Under systemd, status 3 leaves the
+poller stopped until someone restarts it.
+
+Logging goes to stderr (the journal under systemd): one line per poll with
+its response time, one per extra fetch, and a warning per failure.
+
+### Where the arguments are set
+
+- **nvr-display (user service):** `ExecStart` in
+  `~/.config/systemd/user/mate3s-poller.service`, currently
+  `-i 30 -t 10 --backoff 300 --max-failures 3`. After editing:
+  `systemctl --user daemon-reload && systemctl --user restart mate3s-poller`.
+- **Debian package (castle-nuc):** `/etc/mate3s-monitoring/mate3s.conf`,
+  set with `sudo mate3s-configure`. The unit passes these keys:
+
+  | Config key | Argument | Package default |
+  |---|---|---|
+  | `MATE3S_HOST` | `HOST` | `192.168.53.78` |
+  | `POLL_INTERVAL` | `--interval` | `60` |
+  | `POLL_TIMEOUT` | `--timeout` | `10` |
+  | `POLL_BACKOFF` | `--backoff` | `300` |
+  | `POLL_MAX_FAILURES` | `--max-failures` | `3` |
+  | (fixed) | `--db` | `/var/lib/mate3s-monitoring/mate3s.db` |
+
+  `--config-interval` and `--batt-interval` have no config key; the package
+  uses their defaults (daily and every 30 min).
 
 ### CONFIG.XML and Dev_batt.cgi
 
