@@ -1,0 +1,24 @@
+Source: mate3s-monitoring
+Section: misc
+Priority: optional
+Maintainer: wstefanc-hub <wstefanc-hub@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+Homepage: https://github.com/wstefanc-hub/mate3s-monitoring
+
+Package: mate3s-monitoring
+Architecture: all
+Depends: ${misc:Depends},
+         python3 (>= 3.7),
+         adduser
+Description: Outback Mate3S poller and LAN dashboard
+ Polls an Outback Mate3S system controller over its HTTP JSON endpoint
+ (Dev_status.cgi), stores every reading in SQLite, and serves a LAN-only
+ web dashboard of current status and history. Python 3 standard library
+ only.
+ .
+ Installs two systemd services. Neither starts until mate3s-configure has
+ written /etc/mate3s-monitoring/mate3s.conf, and the poller stays disabled
+ until the operator chooses to enable it, so installing the package never
+ contacts the Mate3S by itself.

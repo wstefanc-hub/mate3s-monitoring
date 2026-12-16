@@ -1,0 +1,33 @@
+# /etc/mate3s-monitoring/mate3s.conf -- read by the mate3s-poller and
+# mate3s-dashboard systemd units (EnvironmentFile=). Plain KEY=VALUE lines,
+# no quotes, no spaces around "=".
+#
+# Create or change it with "sudo mate3s-configure", which checks the values
+# and restarts the services. If you edit it by hand, restart them yourself:
+#   sudo systemctl restart mate3s-dashboard
+#   sudo systemctl restart mate3s-poller     (only on the polling machine)
+#
+# Only ONE machine may poll the Mate3S at a time. Its web server can hang
+# under load. Enable mate3s-poller on one machine only.
+
+# Mate3S IP address or hostname.
+MATE3S_HOST=192.168.53.78
+
+# Seconds between polls. 60 is the approved rate. mate3s-configure refuses
+# values under 10 and warns under 60.
+POLL_INTERVAL=60
+
+# HTTP timeout per poll, seconds.
+POLL_TIMEOUT=10
+
+# Seconds to wait after a failed poll before trying again.
+POLL_BACKOFF=300
+
+# Failed polls in a row before the poller exits (status 3) and stays
+# stopped until someone restarts it. 0 = never stop.
+POLL_MAX_FAILURES=3
+
+# Dashboard listen address and port. 0.0.0.0 = all interfaces. The page
+# has no login; keep it on the LAN.
+DASHBOARD_BIND=0.0.0.0
+DASHBOARD_PORT=8080

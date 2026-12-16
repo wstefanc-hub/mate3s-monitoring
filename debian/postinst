@@ -1,0 +1,79 @@
+#!/bin/sh
+set -e
+
+MATE3S_USER=mate3s
+MATE3S_GROUP=mate3s
+# Paths go through DPKG_ROOT so an install into another root filesystem
+# does not touch the build host.
+MATE3S_ETC="${DPKG_ROOT:-}/etc/mate3s-monitoring"
+MATE3S_STATE="${DPKG_ROOT:-}/var/lib/mate3s-monitoring"
+
+case "$1" in
+  configure)
+    if ! getent group "$MATE3S_GROUP" >/dev/null; then
+      addgroup --system "$MATE3S_GROUP"
+    fi
+    if ! getent passwd "$MATE3S_USER" >/dev/null; then
+      adduser --system --ingroup "$MATE3S_GROUP" --home "$MATE3S_STATE" \
+        --no-create-home --shell /usr/sbin/nologin \
+        --gecos "Mate3S poller and dashboard" "$MATE3S_USER"
+    fi
+
+    # The database is the only copy of the history and is never pruned.
+    # Only the directory's owner and mode are set here; existing files in
+    # it are left alone.
+    mkdir -p "$MATE3S_STATE"
+    chown "$MATE3S_USER:$MATE3S_GROUP" "$MATE3S_STATE"
+    chmod 0755 "$MATE3S_STATE"
+
+    if [ ! -e "$MATE3S_ETC/mate3s.conf" ]; then
+      echo "mate3s-monitoring: no $MATE3S_ETC/mate3s.conf yet. Run" \
+        "'sudo mate3s-configure' to create it. Until then both services" \
+        "are skipped. The poller is installed disabled: only one machine" \
+        "may poll the Mate3S, so enable it only on the machine meant to." >&2
+    fi
+    ;;
+esac
+
+#DEBHELPER#
+
+# debian/rules passes --no-start, so nothing above has (re)started a
+# unit. On upgrade, restart each unit that this machine runs: one that is
+# enabled, or one that was running before the upgrade (recorded by
+# preinst, since debhelper has already stopped it by now). A unit that is
+# disabled and was stopped stays stopped. In particular a poller that was
+# handed over to another machine must not come back here.
+#
+# The abort-* paths are included because dpkg re-runs the old postinst
+# with them when an upgrade fails, and the units were stopped before it.
+case "$1" in
+  configure|abort-upgrade|abort-deconfigure|abort-remove) MAY_START=yes ;;
+  *) MAY_START=no ;;
+esac
+
+RELOADED=no
+for u in mate3s-dashboard mate3s-poller; do
+  flag="/run/$u.upgrade-was-active"
+  wanted=no
+  if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+    if systemctl is-enabled --quiet "$u.service" 2>/dev/null; then
+      wanted=yes
+    elif [ -e "$flag" ]; then
+      wanted=yes
+    fi
+  fi
+  rm -f "$flag" || true
+
+  if [ "$MAY_START" = yes ] && [ "$wanted" = yes ] \
+     && [ -e "$MATE3S_ETC/mate3s.conf" ]; then
+    if [ "$RELOADED" = no ]; then
+      # --no-start drops debhelper's own daemon-reload, so a changed unit
+      # file would otherwise restart from the stale in-memory copy.
+      systemctl --system daemon-reload >/dev/null || true
+      RELOADED=yes
+    fi
+    deb-systemd-invoke restart "$u.service" >/dev/null || true
+  fi
+done
+
+exit 0

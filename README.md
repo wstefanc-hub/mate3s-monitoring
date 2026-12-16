@@ -7,6 +7,10 @@ controllers) on the home LAN and shows it on an internal web page.
   `Dev_status.cgi?&Port=0` JSON endpoint and stores readings in SQLite.
 - [`dashboard/`](dashboard/README.md): serves a LAN-only web page that reads
   the poller's SQLite file.
+- [`debian/`](docs/install.md), [`packaging/`](packaging/): Debian package
+  (`mate3s-monitoring_<version>_all.deb`) that installs both as system
+  services. Build, install, configuration, the single-poller rule and the
+  move to castle-nuc are in [`docs/install.md`](docs/install.md).
 - [`tests/`](tests/README.md): `python3 -m unittest discover -s tests -v`
 
 Both use the Python 3 standard library only and must run on a machine that
@@ -17,7 +21,13 @@ port 1, FM80 charge controllers on ports 8 and 9, FLEXnet DC on port 10).
 All field mappings matched the real responses. The dashboard has no login; do
 not expose it outside the LAN.
 
-## Deployment (nvr-display)
+## Deployment
+
+Production target: castle-nuc, installed from the Debian package (see
+[`docs/install.md`](docs/install.md)). nvr-display is the prototype, set up
+by hand as below.
+
+### Prototype (nvr-display)
 
 - Repo at `~/claude-projects/mate3s-monitoring`, database at
   `~/.local/share/mate3s/mate3s.db`. Old data is kept; nothing prunes it
