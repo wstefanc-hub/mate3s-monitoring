@@ -64,7 +64,7 @@ Devices (cards), then the collapsed settings and raw-field listings.
   10%. The voltage axis always spans these, so normal variation looks flatter
   than before.
 - Warn/Error lists from any port as a banner; a stale banner if the newest
-  poll is over 150 s old (the poller runs every 60 s).
+  poll is over 150 s old (the poller runs every 30 or 60 s).
 - "Latest raw fields per port" lists every stored field for checking names.
 
 Current values refresh every 10 s, history every 60 s.

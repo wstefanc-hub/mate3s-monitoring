@@ -46,11 +46,13 @@ about 25 requests a minute, and each extra tab adds the same again.
 
 ## Our poller, for comparison
 
-`mate3s-poller` sends `Dev_status.cgi?&Port=0` once a minute, and since
+`mate3s-poller` sends `Dev_status.cgi?&Port=0` once a minute by default
+(every 30 s on nvr-display since 2026-12-16 1:04 PM PT), and since
 2026-12-16 also `CONFIG.XML` at start and every 24 h and `Dev_batt.cgi`
 every 30 min (each 2 s after a poll, at most one per poll):
 
-- About 1,490 requests a day (1,440 polls + about 50 extras), never more
+- About 1,490 requests a day at 60 s (1,440 polls + about 50 extras;
+  about 2,930 at 30 s), never more
   than one in flight; the next poll starts at least 5 s after the previous
   one ends.
 - 10 s timeout; after a failure (of any of the three) it waits 5 min; after
@@ -98,5 +100,8 @@ These are inferences from the behavior above, not tested limits.
 - **Step change.** If the rate is raised, a single step (for example 60 s to
   30 s) followed by a few days of watching failure counts and response times
   in the log gives a basis for the next step.
+- **First step taken.** 60 s to 30 s on 2026-12-16. Response times in the
+  first 5 minutes at 30 s: 0.10 to 0.23 s (average 0.14 s), against 0.10 to
+  0.18 s (average 0.12 s) for the last 20 polls at 60 s; no failures.
 - **Database size.** About 2-3 MB a day at 60 s; this scales linearly
   (about 5 MB a day at 30 s, 10-15 MB a day at 10-15 s). No pruning is in place.
