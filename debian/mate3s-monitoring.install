@@ -1,0 +1,5 @@
+mate3s-poller/mate3s_poll.py usr/lib/mate3s-monitoring/
+dashboard/mate3s_dashboard.py usr/lib/mate3s-monitoring/
+dashboard/index.html usr/lib/mate3s-monitoring/
+packaging/mate3s-configure usr/sbin/
+packaging/mate3s.conf.example etc/mate3s-monitoring/

@@ -9,6 +9,10 @@ controllers) on the home LAN and shows it on an internal web page.
   min/max (`Dev_batt.cgi`) every 30 min.
 - [`dashboard/`](dashboard/README.md): serves a LAN-only web page that reads
   the poller's SQLite file.
+- [`debian/`](docs/install.md), [`packaging/`](packaging/): Debian package
+  (`mate3s-monitoring_<version>_all.deb`) that installs both as system
+  services. Build, install, configuration, the single-poller rule and the
+  move to castle-nuc are in [`docs/install.md`](docs/install.md).
 - [`docs/mate3s-web-ui.md`](docs/mate3s-web-ui.md): how the Mate3S's own web
   page polls the device, and considerations for polling faster.
 - [`docs/dashboard-parity.md`](docs/dashboard-parity.md): each item on the
@@ -23,7 +27,13 @@ port 1, FM80 charge controllers on ports 8 and 9, FLEXnet DC on port 10).
 All field mappings matched the real responses. The dashboard has no login; do
 not expose it outside the LAN.
 
-## Deployment (nvr-display)
+## Deployment
+
+Production target: castle-nuc, installed from the Debian package (see
+[`docs/install.md`](docs/install.md)). nvr-display is the prototype, set up
+by hand as below.
+
+### Prototype (nvr-display)
 
 - Repo at `~/claude-projects/mate3s-monitoring`, database at
   `~/.local/share/mate3s/mate3s.db`. Old data is kept; nothing prunes it

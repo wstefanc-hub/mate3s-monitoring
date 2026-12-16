@@ -7,3 +7,15 @@ __pycache__/
 *.sqlite
 *.sqlite3
 .DS_Store
+
+# dpkg-buildpackage output
+debian/.debhelper/
+debian/mate3s-monitoring/
+debian/files
+debian/*.debhelper
+debian/*.debhelper.log
+debian/*.substvars
+debian/debhelper-build-stamp
+/*.deb
+/*.buildinfo
+/*.changes

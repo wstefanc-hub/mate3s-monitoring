@@ -1,0 +1,45 @@
+[Unit]
+Description=Mate3S poller (Outback Mate3S -> SQLite)
+Documentation=file:/usr/share/doc/mate3s-monitoring/install.md
+Wants=network-online.target
+After=network-online.target
+
+# Skipped, not failed, until mate3s-configure has written the config.
+ConditionPathExists=/etc/mate3s-monitoring/mate3s.conf
+
+[Service]
+Type=simple
+User=mate3s
+Group=mate3s
+EnvironmentFile=/etc/mate3s-monitoring/mate3s.conf
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /usr/lib/mate3s-monitoring/mate3s_poll.py \
+    --db /var/lib/mate3s-monitoring/mate3s.db \
+    --interval ${POLL_INTERVAL} \
+    --timeout ${POLL_TIMEOUT} \
+    --backoff ${POLL_BACKOFF} \
+    --max-failures ${POLL_MAX_FAILURES} \
+    ${MATE3S_HOST}
+
+# Exit status 3 is the poller giving up after POLL_MAX_FAILURES failed
+# polls in a row. That stop is deliberate: a Mate3S that is not answering
+# should not be kept under load, so systemd must not restart it. Status 2
+# is a bad value in mate3s.conf (argparse), which a restart cannot fix.
+# Anything else (a crash) is restarted after the same 5 minutes the
+# poller itself waits after a failed poll.
+Restart=on-failure
+RestartSec=300
+RestartPreventExitStatus=2 3
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mate3s-poller
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/mate3s-monitoring
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+# Record which units are running before debhelper's stop-before-upgrade
+# snippet (substituted at the DEBHELPER token below) stops them. postinst
+# cannot tell afterwards: by then every unit looks inactive. /run is
+# tmpfs, so a stale flag cannot outlive a reboot.
+case "$1" in
+  install|upgrade)
+    for u in mate3s-poller mate3s-dashboard; do
+      flag="/run/$u.upgrade-was-active"
+      if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ] \
+         && systemctl is-active --quiet "$u.service" 2>/dev/null; then
+        : > "$flag" || true
+      else
+        rm -f "$flag" || true
+      fi
+    done
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

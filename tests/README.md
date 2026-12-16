@@ -33,3 +33,10 @@ and insert code, filled from the captured response in
   in the first hour, count per day (2 + 48), one request in flight, no
   extra with `--once`, failures counted with back-off and the 3-failure
   stop, recovery, unchanged CONFIG.XML not stored again.
+- `test_packaging.py`: the Debian packaging. Unit files against the
+  example config and the poller's options, the approved poll limits as
+  defaults, `mate3s-configure` (validation, backups, database creation) on
+  temporary paths, `debian/postinst`'s restart-on-upgrade decisions against
+  stub systemd commands (a disabled poller stays stopped), and purge leaving
+  the database. Builds the `.deb` and checks its contents when
+  `dpkg-buildpackage` and debhelper are installed; skipped otherwise.

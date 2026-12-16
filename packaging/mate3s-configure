@@ -1,0 +1,294 @@
+#!/usr/bin/python3
+"""Create or update /etc/mate3s-monitoring/mate3s.conf and apply it.
+
+Asks for the Mate3S address, poll interval and dashboard port (current
+values are the defaults), checks them, writes the config (the previous one
+is kept as a timestamped .bak), creates the database if it does not exist,
+and restarts the services.
+
+The poller is only enabled when you say so (or pass --enable-poller):
+only one machine may poll the Mate3S at a time. This script never
+contacts the Mate3S itself.
+
+Re-running it is safe. Keys it does not manage are carried across.
+"""
+import argparse
+import importlib.util
+import ipaddress
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CONF = "/etc/mate3s-monitoring/mate3s.conf"
+DB = "/var/lib/mate3s-monitoring/mate3s.db"
+POLLER_SCRIPT = "/usr/lib/mate3s-monitoring/mate3s_poll.py"
+USER = "mate3s"
+POLLER_UNIT = "mate3s-poller.service"
+DASHBOARD_UNIT = "mate3s-dashboard.service"
+
+# Order is the order written to the file.
+DEFAULTS = {
+    "MATE3S_HOST": "192.168.53.78",
+    "POLL_INTERVAL": "60",
+    "POLL_TIMEOUT": "10",
+    "POLL_BACKOFF": "300",
+    "POLL_MAX_FAILURES": "3",
+    "DASHBOARD_BIND": "0.0.0.0",
+    "DASHBOARD_PORT": "8080",
+}
+
+COMMENTS = {
+    "MATE3S_HOST": "Mate3S IP address or hostname.",
+    "POLL_INTERVAL": "Seconds between polls (60 is the approved rate).",
+    "POLL_TIMEOUT": "HTTP timeout per poll, seconds.",
+    "POLL_BACKOFF": "Seconds to wait after a failed poll.",
+    "POLL_MAX_FAILURES": "Failed polls in a row before the poller exits "
+                         "and stays stopped (0 = never).",
+    "DASHBOARD_BIND": "Dashboard listen address (0.0.0.0 = all interfaces).",
+    "DASHBOARD_PORT": "Dashboard TCP port.",
+}
+
+HOST_RE = re.compile(r"^[A-Za-z0-9.-]+$")
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def read_conf(path):
+    """Parse KEY=VALUE lines. Returns an ordered dict; comments dropped."""
+    out = {}
+    try:
+        text = Path(path).read_text()
+    except FileNotFoundError:
+        return out
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
+def _num(cfg, key, kind, lo=None, hi=None):
+    raw = cfg.get(key, "")
+    try:
+        v = kind(raw)
+    except ValueError:
+        raise ConfigError(f"{key}={raw!r} is not a number")
+    if lo is not None and v < lo:
+        raise ConfigError(f"{key}={raw} is below the minimum of {lo}")
+    if hi is not None and v > hi:
+        raise ConfigError(f"{key}={raw} is above the maximum of {hi}")
+    return v
+
+
+def validate(cfg):
+    """Raise ConfigError on a value the units cannot use. Returns warnings."""
+    warnings = []
+    host = cfg.get("MATE3S_HOST", "")
+    if not host or not HOST_RE.match(host):
+        raise ConfigError(f"MATE3S_HOST={host!r} is not an IP address or "
+                          "hostname")
+    interval = _num(cfg, "POLL_INTERVAL", float, 10, 3600)
+    if interval < 60:
+        warnings.append(f"POLL_INTERVAL={cfg['POLL_INTERVAL']} is faster "
+                        "than the approved 60 s. The Mate3S web server is "
+                        "reported to hang under frequent requests.")
+    timeout = _num(cfg, "POLL_TIMEOUT", float, 1, 60)
+    if timeout >= interval:
+        raise ConfigError("POLL_TIMEOUT must be shorter than POLL_INTERVAL")
+    _num(cfg, "POLL_BACKOFF", float, 10, 86400)
+    _num(cfg, "POLL_MAX_FAILURES", int, 0, 1000)
+    bind = cfg.get("DASHBOARD_BIND", "")
+    try:
+        ipaddress.ip_address(bind)
+    except ValueError:
+        raise ConfigError(f"DASHBOARD_BIND={bind!r} is not an IP address")
+    _num(cfg, "DASHBOARD_PORT", int, 1024, 65535)
+    return warnings
+
+
+def render(cfg):
+    lines = ["# Written by mate3s-configure. See mate3s.conf.example for "
+             "notes on each key.",
+             "# Only ONE machine may poll the Mate3S at a time.", ""]
+    for k in DEFAULTS:
+        lines.append(f"# {COMMENTS[k]}")
+        lines.append(f"{k}={cfg[k]}")
+    extra = [k for k in cfg if k not in DEFAULTS]
+    if extra:
+        lines += ["", "# Carried over from the previous file."]
+        lines += [f"{k}={cfg[k]}" for k in extra]
+    return "\n".join(lines) + "\n"
+
+
+def write_conf(path, text):
+    """Write atomically, keeping the old file as a timestamped .bak if it
+    differs. Returns the backup path or None."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    backup = None
+    if p.exists():
+        if p.read_text() == text:
+            return None
+        backup = p.with_name(p.name + ".bak." + time.strftime("%Y%m%d-%H%M%S"))
+        shutil.copy2(p, backup)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, p)
+    return backup
+
+
+def init_db(db_path, poller_script, owner):
+    """Create the database with the poller's own schema if it is missing,
+    owned by the service user. An existing database is left untouched."""
+    db = Path(db_path)
+    if db.exists():
+        return False
+    spec = importlib.util.spec_from_file_location("mate3s_poll", poller_script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.init_db(str(db)).close()
+    if owner is not None:
+        uid, gid = owner
+        for f in (db, Path(str(db) + "-wal"), Path(str(db) + "-shm")):
+            if f.exists():
+                os.chown(f, uid, gid)
+    return True
+
+
+def ask(prompt, default):
+    try:
+        ans = input(f"{prompt} [{default}]: ").strip()
+    except EOFError:
+        ans = ""
+    return ans or default
+
+
+def yes_no(prompt, default=False):
+    hint = "Y/n" if default else "y/N"
+    try:
+        ans = input(f"{prompt} [{hint}]: ").strip().lower()
+    except EOFError:
+        ans = ""
+    if not ans:
+        return default
+    return ans.startswith("y")
+
+
+def systemctl(*args, check=False):
+    r = subprocess.run(["systemctl", *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise SystemExit(f"systemctl {' '.join(args)} failed: "
+                         f"{r.stderr.strip()}")
+    return r.returncode == 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        epilog="Without options it asks for each value. With "
+               "--non-interactive it uses the options, then the current "
+               "config, then the defaults.")
+    ap.add_argument("--host", help="Mate3S IP or hostname")
+    ap.add_argument("--interval", help="seconds between polls")
+    ap.add_argument("--timeout", help="HTTP timeout, seconds")
+    ap.add_argument("--backoff", help="seconds to wait after a failed poll")
+    ap.add_argument("--max-failures", help="failed polls in a row before "
+                    "the poller stops (0 = never)")
+    ap.add_argument("--bind", help="dashboard listen address")
+    ap.add_argument("--port", help="dashboard port")
+    pol = ap.add_mutually_exclusive_group()
+    pol.add_argument("--enable-poller", action="store_true",
+                     help="enable and start the poller on this machine")
+    pol.add_argument("--disable-poller", action="store_true",
+                     help="stop and disable the poller on this machine "
+                          "(for handing polling over to another machine)")
+    ap.add_argument("-n", "--non-interactive", action="store_true",
+                    help="do not ask; use options and current values")
+    ap.add_argument("--conf", default=CONF, help=argparse.SUPPRESS)
+    ap.add_argument("--db", default=DB, help=argparse.SUPPRESS)
+    ap.add_argument("--poller-script", default=POLLER_SCRIPT,
+                    help=argparse.SUPPRESS)
+    ap.add_argument("--no-systemctl", action="store_true",
+                    help=argparse.SUPPRESS)
+    a = ap.parse_args(argv)
+
+    testing = a.conf != CONF
+    if not testing and os.geteuid() != 0:
+        raise SystemExit("mate3s-configure: run as root (sudo mate3s-configure)")
+
+    cfg = dict(DEFAULTS)
+    cfg.update(read_conf(a.conf))
+    for key, opt in (("MATE3S_HOST", a.host), ("POLL_INTERVAL", a.interval),
+                     ("POLL_TIMEOUT", a.timeout), ("POLL_BACKOFF", a.backoff),
+                     ("POLL_MAX_FAILURES", a.max_failures),
+                     ("DASHBOARD_BIND", a.bind), ("DASHBOARD_PORT", a.port)):
+        if opt is not None:
+            cfg[key] = str(opt).strip()
+
+    if not a.non_interactive:
+        print("Mate3S monitoring setup. Press Enter to keep the value shown.")
+        cfg["MATE3S_HOST"] = ask("Mate3S address", cfg["MATE3S_HOST"])
+        cfg["POLL_INTERVAL"] = ask("Seconds between polls", cfg["POLL_INTERVAL"])
+        cfg["DASHBOARD_PORT"] = ask("Dashboard port", cfg["DASHBOARD_PORT"])
+
+    try:
+        warnings = validate(cfg)
+    except ConfigError as e:
+        raise SystemExit(f"mate3s-configure: {e}. Nothing was changed.")
+    for w in warnings:
+        print(f"WARNING: {w}", file=sys.stderr)
+
+    backup = write_conf(a.conf, render(cfg))
+    print(f"Wrote {a.conf}" + (f" (previous kept as {backup})" if backup else ""))
+
+    owner = None
+    if not testing:
+        pw = pwd.getpwnam(USER)
+        owner = (pw.pw_uid, pw.pw_gid)
+    if init_db(a.db, a.poller_script, owner):
+        print(f"Created empty database {a.db}")
+
+    if a.no_systemctl:
+        return 0
+
+    systemctl("daemon-reload")
+    systemctl("restart", DASHBOARD_UNIT, check=True)
+    print(f"Dashboard: http://<this machine>:{cfg['DASHBOARD_PORT']}/")
+
+    enabled = systemctl("is-enabled", "--quiet", POLLER_UNIT)
+    if a.disable_poller:
+        systemctl("disable", "--now", POLLER_UNIT, check=True)
+        print("Poller stopped and disabled on this machine.")
+        return 0
+
+    enable = a.enable_poller
+    if not enable and not enabled and not a.non_interactive:
+        print()
+        print("Only ONE machine may poll the Mate3S. Before enabling the "
+              "poller here,\nstop and disable it everywhere else.")
+        enable = yes_no(f"Enable polling of {cfg['MATE3S_HOST']} from this "
+                        "machine now?", default=False)
+    if enable or enabled:
+        if enable and not enabled:
+            systemctl("enable", POLLER_UNIT, check=True)
+        systemctl("restart", POLLER_UNIT, check=True)
+        print(f"Poller running: {cfg['MATE3S_HOST']} every "
+              f"{cfg['POLL_INTERVAL']} s. Logs: journalctl -u mate3s-poller -f")
+    else:
+        print("Poller left disabled. To poll from this machine later: "
+              "sudo mate3s-configure --enable-poller")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

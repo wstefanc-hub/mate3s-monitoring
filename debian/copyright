@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: mate3s-monitoring
+Source: https://github.com/wstefanc-hub/mate3s-monitoring
+
+Files: *
+Copyright: 2026 wstefanc-hub
+License: other
+ No license has been chosen for this repository yet. All rights reserved
+ by the copyright holder.
