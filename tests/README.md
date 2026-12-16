@@ -18,3 +18,10 @@ and insert code, filled from the captured response in
   range (regression test for the blank 1 h charts, fixed in 13bfc05), line
   breaks at a poller outage, the 150 s stale banner, alert banner, trimmed
   mode text, battery/SOC reference lines, generator labels. Needs `node` 18+ on PATH (no npm packages); skipped without it.
+- `test_parity.py`: values added to match the Mate3S's own page: FLEXnet DC
+  fields (net Ah/kWh since full, min SOC, days since full, Ah/kWh today,
+  shunts and their sums, temperature with no sensor), Radian per-leg
+  currents and kW computed the Mate3S page's way (AC1 vs AC2 volts by
+  `AC_Input`), charge controller daily Ah/aux, today's battery V min/max
+  from SYS rows only since local midnight, and the page's new tile and
+  battery monitor card (page part needs `node`).

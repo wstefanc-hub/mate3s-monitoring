@@ -29,6 +29,8 @@ HERE = Path(__file__).resolve().parent
 FIELD_CANDIDATES = {
     # system row (port 0, written by the poller)          GUESS
     "sys_batt_v":  ["Sys_Batt_V", "sys_batt_v", "batt_v"],
+    "sys_time":    ["Sys_Time", "sys_time"],       # Mate3S clock, local time as epoch
+    "gateway":     ["Gateway_Type", "gateway_type"],
     # Radian (Dev "GS")                                    GUESS
     "batt_v":      ["Batt_V", "batt_v"],
     "inv_i_l1":    ["Inv_I_L1", "inv_i_l1"],
@@ -48,14 +50,29 @@ FIELD_CANDIDATES = {
     "ac_input":    ["AC_Input", "ac_input"],
     "ac_mode":     ["AC_mode", "ac_mode"],
     "inv_mode":    ["INV_mode", "inv_mode"],
+    "aux":         ["AUX", "aux"],
+    "relay":       ["RELAY", "relay"],
+    "aux_mode":    ["Aux_mode", "aux_mode"],
     # charge controllers (Dev "CC")                        GUESS
     "cc_out_i":    ["Out_I", "out_i"],
     "cc_in_i":     ["In_I", "in_i"],
     "cc_in_v":     ["In_V", "in_v"],
     "cc_out_kwh":  ["Out_kWh", "out_kwh"],
+    "cc_out_ah":   ["Out_AH", "out_ah"],
     "cc_mode":     ["CC_mode", "cc_mode"],
     # FLEXnet DC (Dev "FNDC"), the only source of SOC     GUESS
     "soc":         ["SOC", "soc"],
+    "min_soc":     ["Min_SOC", "min_soc"],
+    "days_since_full": ["Days_since_full", "days_since_full"],
+    "chg_parms_met": ["CHG_parms_met", "chg_parms_met"],
+    "net_cfc_ah":  ["Net_CFC_AH", "net_cfc_ah"],
+    "net_cfc_kwh": ["Net_CFC_kWh", "net_cfc_kwh"],
+    "in_ah_today": ["In_AH_today", "in_ah_today"],
+    "out_ah_today": ["Out_AH_today", "out_ah_today"],
+    "in_kwh_today": ["In_kWh_today", "in_kwh_today"],
+    "out_kwh_today": ["Out_kWh_today", "out_kwh_today"],
+    "batt_temp":   ["Batt_temp", "batt_temp"],
+    "enabled":     ["Enabled", "enabled"],
     # common
     "warn":        ["Warn", "warn"],
     "error":       ["Error", "error"],
@@ -173,15 +190,17 @@ class Store:
         d["_dev"] = str(dev or "?").upper()
         return d
 
-    def latest(self):
-        with self._conn() as conn:
-            self._detect(conn)
-            c = self.cols
-            rows = conn.execute(
-                f'SELECT t.* FROM "{self.table}" t JOIN ('
-                f'  SELECT "{c["port"]}" AS p, MAX("{c["ts"]}") AS m FROM "{self.table}" '
-                f'  GROUP BY "{c["port"]}") x '
-                f'ON t."{c["port"]}" = x.p AND t."{c["ts"]}" = x.m').fetchall()
+    def latest(self, conn=None):
+        if conn is None:
+            with self._conn() as conn:
+                return self.latest(conn)
+        self._detect(conn)
+        c = self.cols
+        rows = conn.execute(
+            f'SELECT t.* FROM "{self.table}" t JOIN ('
+            f'  SELECT "{c["port"]}" AS p, MAX("{c["ts"]}") AS m FROM "{self.table}" '
+            f'  GROUP BY "{c["port"]}") x '
+            f'ON t."{c["port"]}" = x.p AND t."{c["ts"]}" = x.m').fetchall()
         return [self._row(r) for r in rows]
 
 
@@ -199,6 +218,65 @@ def fn(d, key):
 def _sum(*vals):
     vals = [v for v in vals if v is not None]
     return sum(vals) if vals else None
+
+
+def mate3s_power(gs):
+    """Radian power in kW, computed the way the Mate3S page's Status tab does.
+
+    Inverter output uses the output volts. Charger, AC input (buy) and sell
+    use the input volts of the active input: AC1 when AC_Input is "Grid",
+    otherwise AC2. Current x volts per leg, summed: apparent power, an estimate.
+    """
+    ac1 = (f(gs, "ac_input") or "") == "Grid"
+    vin = [fn(gs, "vac1_in_l1"), fn(gs, "vac1_in_l2")] if ac1 else \
+          [fn(gs, "vac2_in_l1"), fn(gs, "vac2_in_l2")]
+    vout = [fn(gs, "vac_out_l1"), fn(gs, "vac_out_l2")]
+
+    def kw(key, volts):
+        total = None
+        for leg, v in zip(("l1", "l2"), volts):
+            i = fn(gs, f"{key}_{leg}")
+            if i is not None and v is not None:
+                total = (total or 0) + i * v
+        return None if total is None else total / 1000
+
+    return {"inv_kw": kw("inv_i", vout), "chg_kw": kw("chg_i", vin),
+            "buy_kw": kw("buy_i", vin), "sell_kw": kw("sell_i", vin)}
+
+
+def battery_monitor(fndc):
+    """FLEXnet DC values shown on the Mate3S page (Status and Meters tabs)."""
+    shunts = []
+    for ch in "ABC":
+        shunts.append({"ch": ch,
+                       "i": _num(_ci_get(fndc, [f"Shunt_{ch}_I"])),
+                       "ah": _num(_ci_get(fndc, [f"Shunt_{ch}_AH"])),
+                       "kwh": _num(_ci_get(fndc, [f"Shunt_{ch}_kWh"]))})
+    temp = f(fndc, "batt_temp")
+    # "###" (or any non-number) means no temperature sensor is fitted.
+    temp = _num(temp)
+    met = f(fndc, "chg_parms_met")
+    enabled = f(fndc, "enabled")
+    return {
+        "min_soc": fn(fndc, "min_soc"),
+        "days_since_full": fn(fndc, "days_since_full"),
+        "chg_parms_met": met if isinstance(met, bool) else None,
+        "net_cfc_ah": fn(fndc, "net_cfc_ah"),
+        "net_cfc_kwh": fn(fndc, "net_cfc_kwh"),
+        "in_ah_today": fn(fndc, "in_ah_today"),
+        "out_ah_today": fn(fndc, "out_ah_today"),
+        "in_kwh_today": fn(fndc, "in_kwh_today"),
+        "out_kwh_today": fn(fndc, "out_kwh_today"),
+        "batt_temp": temp,
+        "fndc_batt_v": fn(fndc, "batt_v"),
+        "fndc_aux_mode": f(fndc, "aux_mode"),
+        "fndc_aux": f(fndc, "aux"),
+        "shunts_enabled": enabled if isinstance(enabled, list) else None,
+        "shunts": shunts,
+        "shunt_net_i": _sum(*[x["i"] for x in shunts]),
+        "shunt_net_ah": _sum(*[x["ah"] for x in shunts]),
+        "shunt_net_kwh": _sum(*[x["kwh"] for x in shunts]),
+    }
 
 
 def summarize(rows):
@@ -222,6 +300,8 @@ def summarize(rows):
 
     s = {
         "batt_v": batt_v,
+        "mate3s_time": fn(sysr, "sys_time") if sysr else None,
+        "gateway": f(sysr, "gateway") if sysr else None,
         "soc": fn(fndc, "soc") if fndc else None,
         "soc_source": "FNDC" if fndc else None,
         "cc": [],
@@ -236,7 +316,11 @@ def summarize(rows):
             # Output power is batt V x output current: an estimate.
             "out_w": (out_i * batt_v) if (out_i is not None and batt_v) else None,
             "kwh_today": fn(cc, "cc_out_kwh"),
+            "ah_today": fn(cc, "cc_out_ah"),
+            "batt_v": fn(cc, "batt_v"),
             "mode": f(cc, "cc_mode"),
+            "aux_mode": f(cc, "aux_mode"),
+            "aux": f(cc, "aux"),
             "ts": cc["_ts"],
         })
     s["pv_w"] = _sum(*[c["out_w"] for c in s["cc"]])
@@ -267,7 +351,15 @@ def summarize(rows):
             "ac_input": f(gs, "ac_input"), "ac_mode": f(gs, "ac_mode"),
             "inv_mode": f(gs, "inv_mode"),
             "inv_ts": gs["_ts"],
+            "inv_batt_v": fn(gs, "batt_v"),
+            "inv_aux": f(gs, "aux"), "inv_relay": f(gs, "relay"),
+            # Per-leg currents, as the Mate3S page's Meters tab lists them.
+            "legs": {k: [fn(gs, f"{k}_l1"), fn(gs, f"{k}_l2")]
+                     for k in ("inv_i", "chg_i", "buy_i", "sell_i")},
         })
+        s.update(mate3s_power(gs))
+    if fndc:
+        s.update(battery_monitor(fndc))
     warnings = []
     for d in rows:
         for key in ("warn", "error"):
@@ -356,9 +448,56 @@ def history(store, hours, points=300):
     return {"hours": hours, "bucket_s": bucket, "series": series, "cc_w": cc_series}
 
 
+def battery_today(store, now=None, conn=None):
+    """Battery voltage min/max since local midnight, from the SYS rows.
+
+    Same idea as the Mate3S page's "Today Max/Min" (Dev_batt.cgi), but from
+    our own once-a-minute log, so short spikes between polls are missed, and
+    the day starts at this machine's midnight rather than the Mate3S clock's.
+    """
+    now = time.time() if now is None else now
+    lt = time.localtime(now)
+    midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+    if conn is None:
+        with store._conn() as conn:
+            return battery_today(store, now, conn)
+    store._detect(conn)
+    c = store.cols
+    low = {x.lower(): x for x in c["all"]}
+    parts = []
+    if c["raw"]:
+        parts += [f"json_extract(\"{c['raw']}\", '$.{n}')"
+                  for n in FIELD_CANDIDATES["sys_batt_v"]]
+    parts += [f'"{low[n.lower()]}"' for n in FIELD_CANDIDATES["sys_batt_v"]
+              if n.lower() in low]
+    if not parts:
+        return None
+    v = f"COALESCE({', '.join(parts)})"
+    sample = conn.execute(
+        f'SELECT "{c["ts"]}" FROM "{store.table}" ORDER BY rowid DESC LIMIT 1').fetchone()
+    if sample is None:
+        return None
+    if isinstance(sample[0], (int, float)):
+        cut = midnight * (1000 if sample[0] > 1e11 else 1)
+    else:
+        cut = datetime.fromtimestamp(midnight, timezone.utc).isoformat(timespec="seconds")
+    base = (f'SELECT {v} AS v, "{c["ts"]}" AS t FROM "{store.table}" '
+            f'WHERE "{c["port"]}" = 0 AND "{c["ts"]}" >= ? AND {v} IS NOT NULL ')
+    lo = conn.execute(base + "ORDER BY v ASC, t ASC LIMIT 1", (cut,)).fetchone()
+    hi = conn.execute(base + "ORDER BY v DESC, t ASC LIMIT 1", (cut,)).fetchone()
+    if lo is None:
+        return None
+    return {"since": midnight,
+            "min_v": _num(lo["v"]), "min_ts": _to_epoch(lo["t"]),
+            "max_v": _num(hi["v"]), "max_ts": _to_epoch(hi["t"])}
+
+
 def current(store):
-    rows = store.latest()
+    with store._conn() as conn:
+        rows = store.latest(conn)
+        bt = battery_today(store, conn=conn)
     s = summarize(rows)
+    s["batt_today"] = bt
     s["now"] = time.time()
     s["last_poll"] = max((d["_ts"] for d in rows if d["_ts"]), default=None)
     s["devices"] = [{"port": d["_port"], "dev": d["_dev"], "ts": d["_ts"],
