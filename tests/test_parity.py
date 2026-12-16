@@ -18,6 +18,15 @@ def local_midnight(now):
     return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
 
 
+class PageLayout(unittest.TestCase):
+    def test_section_order(self):
+        # Gregg, 2026-12-16: charts first, then Now, then Devices.
+        html = (ROOT / "dashboard" / "index.html").read_text()
+        pos = [html.index(f'id="{i}"') for i in
+               ("alerts", "charts", "tiles", "cards", "cfgbox", "rawbox")]
+        self.assertEqual(pos, sorted(pos))
+
+
 class BatteryMonitorFields(unittest.TestCase):
     """FLEXnet DC (port 10) values, from the captured real response."""
 
