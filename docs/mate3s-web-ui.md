@@ -46,12 +46,15 @@ about 25 requests a minute, and each extra tab adds the same again.
 
 ## Our poller, for comparison
 
-`mate3s-poller` sends `Dev_status.cgi?&Port=0` only:
+`mate3s-poller` sends `Dev_status.cgi?&Port=0` once a minute, and since
+2026-12-16 also `CONFIG.XML` at start and every 24 h and `Dev_batt.cgi`
+every 30 min (each 2 s after a poll, at most one per poll):
 
-- 1 request a minute (`-i 60`), never more than one in flight; the next poll
-  starts at least 5 s after the previous one ends.
-- 10 s timeout; after a failure it waits 5 min; after 3 failures in a row it
-  exits and systemd does not restart it.
+- About 1,490 requests a day (1,440 polls + about 50 extras), never more
+  than one in flight; the next poll starts at least 5 s after the previous
+  one ends.
+- 10 s timeout; after a failure (of any of the three) it waits 5 min; after
+  3 failures in a row it exits and systemd does not restart it.
 
 That is about 1/25 of the load of one open tab of the built-in page.
 `Dev_status.cgi` answered in under 0.2 s during the first continuous polls on

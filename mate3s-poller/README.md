@@ -18,10 +18,26 @@ Must run on a machine that can reach the Mate3S (here 192.168.53.78).
 Options: `-i/--interval` seconds (default 60), `-d/--db` SQLite path
 (default `mate3s.db`), `-t/--timeout` HTTP timeout (default 10),
 `--backoff` seconds to wait after a failed poll (default 300),
-`--max-failures` failed polls in a row before exiting with status 3
-(default 3, 0 = never), `--once`, `-v/--verbose`. Stops cleanly on Ctrl-C or
+`--max-failures` failed requests in a row before exiting with status 3
+(default 3, 0 = never), `--config-interval` seconds between `CONFIG.XML`
+fetches (default 86400, first one at start; 0 = never), `--batt-interval`
+seconds between `Dev_batt.cgi` fetches (default 1800; 0 = never), `--once`
+(one `Dev_status.cgi` poll only), `-v/--verbose`. Stops cleanly on Ctrl-C or
 SIGTERM. Only one request is ever in flight, and the next poll starts at
 least 5 s after the previous one ended.
+
+### CONFIG.XML and Dev_batt.cgi
+
+Approved by Gregg on 2026-12-16 so the dashboard can show everything the
+Mate3S's own page shows (settings, firmware, battery voltage min/max since
+reset). After a successful poll, if one is due, the poller waits 2 s and
+sends one of them: `CONFIG.XML` first when both are due, the other after the
+next poll. Never more than one extra request per poll. The same timeout
+applies, and a failed or malformed answer counts like a failed poll: it
+triggers `--backoff` and counts toward `--max-failures`. The failure count
+resets only when a poll and its extra request both succeed. With the
+defaults that is about 50 extra requests a day (2 `CONFIG.XML`, 48
+`Dev_batt.cgi`) next to 1,440 polls.
 
 The Mate3S web server is reported to hang under frequent requests (a Home
 Assistant user saw dropouts at 30 s), so the defaults are deliberately slow.
@@ -30,12 +46,25 @@ Don't poll it over Modbus at the same time. See
 web page polls and what to weigh before shortening the interval. On nvr-display it runs as a
 systemd user service; see the top-level README.
 
-Data source: `http://<host>/Dev_status.cgi?&Port=0`. The Mate3S data stream
+Data sources: `http://<host>/Dev_status.cgi?&Port=0` every poll, plus
+`/CONFIG.XML` and `/Dev_batt.cgi` as above (the same paths the Mate3S's own
+page uses). The Mate3S data stream
 / HTTP access may need to be enabled in the Mate3S settings.
 
 ## Storage
 
-One table, `readings`. Each poll writes one row per device port plus one
+Two tables, `readings` (below) and `extras`.
+
+`extras` holds the occasional fetches: `ts` (UTC fetch time), `kind`
+(`config` or `batt`), `body` (the `CONFIG.XML` text, or the `Dev_batt.cgi`
+JSON), `checked_ts`. A `CONFIG.XML` is stored only when it differs from the
+last one stored (ignoring its `<Time_Stamp>` and line endings; the Mate3S
+sends no ETag or Last-Modified to compare); an unchanged fetch only updates
+`checked_ts` on the stored row. Every `Dev_batt.cgi` answer is stored (under
+100 bytes, 48 a day). `sample_config.xml` and `sample_batt.json` are the
+real answers captured on 2026-12-15 (`CONFIG.XML` holds no passwords).
+
+`readings`: Each poll writes one row per device port plus one
 `SYS` row on port 0 for system-level fields.
 
 - `ts` UTC ISO-8601, e.g. `2026-12-14T02:36:53+00:00` (same value for all rows of one poll)

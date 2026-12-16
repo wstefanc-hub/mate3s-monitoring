@@ -104,6 +104,7 @@ details pre { font-size: 12px; overflow: auto; max-height: 300px; }
   <h2>History <span id="bucket" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
   <div class="grid charts" id="charts"></div>
 
+  <details id="cfgbox"><summary>All Mate3S settings (CONFIG.XML, as on the Mate3S page's Setup tab)</summary><div id="cfgall"></div></details>
   <details id="rawbox"><summary>Latest raw fields per port (table view)</summary><div id="raw"></div></details>
 </main>
 <div class="tip" id="tip"></div>
@@ -120,7 +121,20 @@ const tstr = (t, withDate) => new Date(t * 1000).toLocaleString([], withDate
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const GUESS = '<span class="guess" title="Calculated from volts and amps; the Mate3S does not report this value directly">estimate</span>';
 
+// The Mate3S reports its own local wall-clock time as an epoch (Sys_Time and
+// the Dev_batt times), so it is shown as UTC to reproduce the Mate3S's reading.
+const mateClock = (t) => new Date(t * 1000).toLocaleString([], { timeZone: "UTC",
+  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const hm = (t) => t == null ? "" : new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const mateHM = (t) => t == null ? "" : new Date(t * 1000).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
+const sign = (v, d = 1) => v == null ? "–" : (v > 0 ? "+" : "") + fmt(v, d);
+const kw = (v) => v == null ? "–" : fmt(v, 2) + " kW";
+const legs = (a) => a ? `${fmt(a[0])} / ${fmt(a[1])}` : "–";
+const onoff = (v) => v == null ? "–" : esc(v);
+
 let hours = 24;
+let liveRefs = null;      // reference lines from CONFIG.XML, once read
+let lastHistory = null;
 let lastCurrent = null;
 
 // ---------------------------------------------------------------- current
@@ -135,6 +149,7 @@ function renderCurrent(c) {
   const age = c.last_poll ? c.now - c.last_poll : null;
   const st = $("#status");
   st.textContent = c.last_poll ? `Last poll ${tstr(c.last_poll, true)} (${Math.round(age)} s ago)` : "No data";
+  if (c.last_poll && c.mate3s_time != null) st.textContent += ` · Mate3S clock then ${mateClock(c.mate3s_time)}`;
   st.classList.toggle("stale", age === null || age > 150);
   if (age > 150) st.textContent = "⚠ Stale: " + st.textContent;
 
@@ -143,6 +158,10 @@ function renderCurrent(c) {
      <span>Port ${a.port} ${esc(a.dev)}: ${esc(Array.isArray(a.value) ? a.value.join(", ") : a.value)}</span></div>`).join("");
 
   const ccs = c.cc || [];
+  const bt = c.batt_today;
+  // Mate3S's own min/max (Dev_batt.cgi, fetched every 30 min); its "today"
+  // is used only while the reading is under 2 h old.
+  const bm = c.batt_mate3s && c.now - c.batt_mate3s.fetched < 7200 ? c.batt_mate3s : null;
   // Both Radian AC inputs are generators on this install (AC1 = Gen 1, AC2 = Gen 2).
   const up = (a, b) => [a, b].some((v) => v > 90);
   const gen1 = up(c.ac1_v_l1, c.ac1_v_l2), gen2 = up(c.ac2_v_l1, c.ac2_v_l2);
@@ -150,9 +169,14 @@ function renderCurrent(c) {
   // The Radian names AC1 "Grid" and AC2 "Gen" in ac_input regardless of what is wired.
   const inputName = { Grid: "AC1 (Gen 1)", Gen: "AC2 (Gen 2)" }[c.ac_input] ?? c.ac_input;
   $("#tiles").innerHTML = [
-    tile("Battery voltage", fmt(c.batt_v), "V", "System battery V (SYS row)"),
+    tile("Battery voltage", fmt(c.batt_v), "V", bt
+      ? `Today ${fmt(bt.min_v, 1)}–${fmt(bt.max_v, 1)} V` : "System battery V (SYS row)"),
     tile("State of charge", c.soc == null ? "–" : fmt(c.soc, 0), c.soc == null ? "" : "%",
-         c.soc == null ? "No FLEXnet DC data" : "From FLEXnet DC"),
+         c.soc == null ? "No FLEXnet DC data"
+           : `Min today ${fmt(c.min_soc, 0)}% · ${fmt(c.days_since_full, 1)} days since full`),
+    tile("Battery current", sign(c.shunt_net_i), c.shunt_net_i == null ? "" : "A DC",
+         c.net_cfc_ah == null ? "No FLEXnet DC data"
+           : `Net since full ${sign(c.net_cfc_ah, 0)} Ah · ${sign(c.net_cfc_kwh, 2)} kWh`),
     tile("PV to battery", fmtW(c.pv_w), "", ccs.map((x) => `CC${x.port}: ${fmt(x.pv_v, 0)} V in`).join(" · "), true),
     tile("Charge current", fmt(c.cc_out_i), "A DC", `Inverter charger: ${fmt(c.chg_i)} A AC`),
     tile("Inverter load", fmtW(c.load_w), "", `Inverting ${fmt(c.inv_i)} A AC · ${esc(c.inv_mode ?? "–")}`, true),
@@ -165,8 +189,11 @@ function renderCurrent(c) {
     <table>
       <tr><td>PV input</td><td>${fmt(x.pv_v)} V</td><td>${fmt(x.pv_i)} A</td></tr>
       <tr><td>Output to battery</td><td>${fmt(x.out_i)} A</td><td>${fmtW(x.out_w)} ${GUESS}</td></tr>
-      <tr><td>Today</td><td colspan="2">${fmt(x.kwh_today)} kWh</td></tr>
+      <tr><td>Today</td><td>${fmt(x.kwh_today)} kWh</td><td>${fmt(x.ah_today, 0)} Ah</td></tr>
+      <tr><td>Battery</td><td colspan="2">${fmt(x.batt_v)} V</td></tr>
+      <tr><td>Aux</td><td colspan="2">${onoff(x.aux)} · ${onoff(x.aux_mode)}</td></tr>
     </table></div>`);
+  const L = c.legs || {};
   const inv = `<div class="box card">
     <h3>Radian 8048 <span class="mode">${esc(c.inv_mode ?? "–")} · ${esc(c.ac_mode ?? "–")} · input ${esc(inputName ?? "–")}</span></h3>
     <table>
@@ -174,18 +201,99 @@ function renderCurrent(c) {
       <tr><td>Gen 1 in (AC1)</td><td>${fmt(c.ac1_v_l1, 0)} V</td><td>${fmt(c.ac1_v_l2, 0)} V</td></tr>
       <tr><td>Gen 2 in (AC2)</td><td>${fmt(c.ac2_v_l1, 0)} V</td><td>${fmt(c.ac2_v_l2, 0)} V</td></tr>
       <tr><td>Output</td><td>${fmt(c.vac_out_l1, 0)} V</td><td>${fmt(c.vac_out_l2, 0)} V</td></tr>
-      <tr><td>Inverter / charger / AC in / sell</td><td colspan="2">${fmt(c.inv_i)} / ${fmt(c.chg_i)} / ${fmt(c.buy_i)} / ${fmt(c.sell_i)} A</td></tr>
+      <tr><td>Inverting</td><td>${fmt(L.inv_i?.[0])} A</td><td>${fmt(L.inv_i?.[1])} A</td></tr>
+      <tr><td>Charging</td><td>${fmt(L.chg_i?.[0])} A</td><td>${fmt(L.chg_i?.[1])} A</td></tr>
+      <tr><td>AC in (buy)</td><td>${fmt(L.buy_i?.[0])} A</td><td>${fmt(L.buy_i?.[1])} A</td></tr>
+      <tr><td>Sell</td><td>${fmt(L.sell_i?.[0])} A</td><td>${fmt(L.sell_i?.[1])} A</td></tr>
+      <tr><th>Power ${GUESS}</th><th colspan="2"></th></tr>
+      <tr><td>Inverter output</td><td colspan="2">${kw(c.inv_kw)}</td></tr>
+      <tr><td>Charger</td><td colspan="2">${kw(c.chg_kw)}</td></tr>
+      <tr><td>AC in (buy)</td><td colspan="2">${kw(c.buy_kw)}</td></tr>
+      <tr><td>Sell</td><td colspan="2">${kw(c.sell_kw)}</td></tr>
+      <tr><td>Battery</td><td colspan="2">${fmt(c.inv_batt_v)} V</td></tr>
+      <tr><td>Aux / relay</td><td colspan="2">${onoff(c.inv_aux)} / ${onoff(c.inv_relay)}</td></tr>
     </table></div>`;
-  $("#cards").innerHTML = (c.inv_ts ? inv : "") + ccCards.join("");
+  const sh = c.shunts || [];
+  const fndc = `<div class="box card">
+    <h3>Battery monitor <span class="mode">FLEXnet DC · port 10</span></h3>
+    <table>
+      <tr><td>State of charge</td><td colspan="2">${fmt(c.soc, 0)}% (min today ${fmt(c.min_soc, 0)}%)</td></tr>
+      <tr><td>Days since full</td><td colspan="2">${fmt(c.days_since_full, 1)}${c.chg_parms_met ? " · charge parameters met" : ""}</td></tr>
+      <tr><td>Net since full</td><td>${sign(c.net_cfc_ah, 0)} Ah</td><td>${sign(c.net_cfc_kwh, 2)} kWh</td></tr>
+      <tr><td>In today</td><td>${fmt(c.in_ah_today, 0)} Ah</td><td>${fmt(c.in_kwh_today, 2)} kWh</td></tr>
+      <tr><td>Out today</td><td>${fmt(c.out_ah_today, 0)} Ah</td><td>${fmt(c.out_kwh_today, 2)} kWh</td></tr>
+      <tr><td>Voltage</td><td colspan="2">${fmt(c.fndc_batt_v)} V</td></tr>
+      ${bm ? `<tr><td>Today max / min</td><td>${fmt(bm.today_max_v)} V ${mateHM(bm.today_max_t)}</td><td>${fmt(bm.today_min_v)} V ${mateHM(bm.today_min_t)}</td></tr>`
+        : bt ? `<tr><td>Today max / min (1-min log)</td><td>${fmt(bt.max_v)} V ${hm(bt.max_ts)}</td><td>${fmt(bt.min_v)} V ${hm(bt.min_ts)}</td></tr>` : ""}
+      ${c.batt_mate3s ? `<tr><td>Since reset max / min</td><td>${fmt(c.batt_mate3s.reset_max_v)} V ${mateClock(c.batt_mate3s.reset_max_t)}</td><td>${fmt(c.batt_mate3s.reset_min_v)} V ${mateClock(c.batt_mate3s.reset_min_t)}</td></tr>` : ""}
+      <tr><td>Temperature</td><td colspan="2">${c.batt_temp == null ? "No sensor" : fmt(c.batt_temp, 0)}</td></tr>
+      <tr><td>Aux</td><td colspan="2">${onoff(c.fndc_aux)} · ${onoff(c.fndc_aux_mode)}</td></tr>
+    </table>
+    <table style="margin-top:8px">
+      <tr><th>Shunt</th><th>Current</th><th>Accum. Ah</th><th>Accum. kWh</th></tr>
+      ${sh.map((x) => `<tr><td>${x.ch}</td><td>${sign(x.i)} A</td><td>${sign(x.ah, 0)}</td><td>${sign(x.kwh, 3)}</td></tr>`).join("")}
+      <tr><td>Net</td><td>${sign(c.shunt_net_i)} A</td><td>${sign(c.shunt_net_ah, 0)}</td><td>${sign(c.shunt_net_kwh, 3)}</td></tr>
+    </table></div>`;
+  $("#cards").innerHTML = (c.inv_ts ? inv : "") + ccCards.join("") + (c.shunts ? fndc : "") + settingsCards(c.config);
+  $("#cfgall").innerHTML = c.config ? `<table>${c.config.all.map(([k, v]) =>
+    `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>` : "<p>Not read yet.</p>";
+  const refs = c.config && c.config.refs;
+  if (refs && JSON.stringify(refs) !== JSON.stringify(liveRefs)) {
+    liveRefs = refs;
+    if (lastHistory) renderHistory(lastHistory);
+  }
 
   $("#raw").innerHTML = (c.devices || []).map((d) => `<h3 style="font-size:14px;margin:12px 0 4px">Port ${d.port} · ${esc(d.dev)}</h3>
     <table>${Object.entries(d.fields).filter(([k]) => !["id", "raw_json"].includes(k))
       .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</td></tr>`).join("")}</table>`).join("");
 }
 
+// Settings from CONFIG.XML, which the poller fetches at start and daily.
+function settingsCards(cfg) {
+  if (!cfg) return `<div class="box card"><h3>Settings</h3>
+    <p class="sub">Not read yet. The poller reads the Mate3S settings (CONFIG.XML) when it starts and once a day.</p></div>`;
+  const port = (dev) => cfg.ports.filter((p) => p.dev === dev);
+  const gs = port("GS")[0] || {}, fndc = port("FNDC")[0] || {};
+  const row = (k, v) => `<tr><td>${k}</td><td>${v == null || v === "" ? "–" : esc(v)}</td></tr>`;
+  const n = (v, d, u) => v == null ? null : fmt(v, d) + (u ? " " + u : "");
+  const sys = `<div class="box card">
+    <h3>System <span class="mode">${esc(cfg.system_type ?? "–")} · settings read ${tstr(cfg.checked, true)}</span></h3>
+    <table>
+      ${row("Name", cfg.sys_name)}
+      ${row("Nominal voltage", n(cfg.nominal_v, 0, "V"))}
+      ${row("PV array", n(cfg.pv_size_w, 0, "W"))}
+      ${row("Battery capacity", `${n(cfg.battery_ah, 0, "Ah") ?? "–"} (Mate3S) · ${n(fndc.battery_ah, 0, "Ah") ?? "–"} (FLEXnet DC, used for SOC)`)}
+      ${row("Generator", n(cfg.generator_kw, 1, "kW"))}
+      ${row("Max inverter / charger output", `${n(cfg.max_inverter_kw, 1, "kW") ?? "–"} / ${n(cfg.max_charger_kw, 1, "kW") ?? "–"}`)}
+      ${(gs.inputs || []).map((i) => row(`${i.name} input`, `${i.type ?? "–"} · ${n(i.size_a, 0, "A") ?? "–"}`)).join("")}
+      ${row("AC input priority", gs.ac_priority)}
+      ${row("OPTICS RE", cfg.optics ? `${cfg.optics}${cfg.optics_reboot ? " · auto reboot " + cfg.optics_reboot : ""}` : null)}
+      ${row("Modbus (SunSpec)", cfg.sunspec)}
+      ${row("Last setting change seen", tstr(cfg.changed, true))}
+    </table>
+    <table style="margin-top:8px">
+      <tr><th>Firmware</th><th></th></tr>
+      ${row("Mate3S", cfg.mate3s_firmware)}
+      ${cfg.ports.map((p) => row(`Port ${p.port} ${esc(p.dev)}`, p.firmware)).join("")}
+    </table></div>`;
+  const modes = `<div class="box card">
+    <h3>Mode settings <span class="mode">CONFIG.XML</span></h3>
+    <table>
+      ${row("Radian inverter", gs.inverter_mode)}
+      ${row("Radian charger", gs.charger_mode)}
+      ${row("Radian aux program / operation", gs.aux_mode ? `${gs.aux_mode} / ${gs.aux_operation ?? "–"}` : null)}
+      ${row("Radian relay program / operation", gs.relay_mode ? `${gs.relay_mode} / ${gs.relay_operation ?? "–"}` : null)}
+      ${port("CC").map((p, i) => row(`CC ${i + 1} MPPT / aux`, `${p.mppt_mode ?? "–"} (${p.sweep_mode ?? "–"} sweep) / ${p.aux_mode ?? "–"}, ${p.aux_operation ?? "–"}`)).join("")}
+      ${row("FLEXnet DC aux relay", fndc.aux_mode)}
+      ${cfg.remote_modes.map(([k, v]) => row(k, v)).join("")}
+    </table></div>`;
+  return sys + modes;
+}
+
 // ---------------------------------------------------------------- charts
 // Reference lines from the Mate3S CONFIG.XML snapshot of 2026-12-15 (the file
-// stores volts in tenths: 544 = 54.4 V). Update here if settings change.
+// stores volts in tenths: 544 = 54.4 V). Used until the poller has stored a
+// CONFIG.XML; after that the lines come from the stored settings (c.config.refs).
 const REFS = {
   batt_v: [
     { v: 54.8, label: "Absorb 54.8 (CC)", kind: "info" },
@@ -303,14 +411,16 @@ function lineChart(title, unit, series, opts = {}) {
 }
 
 function renderHistory(h) {
+  lastHistory = h;
+  const R = liveRefs || REFS;
   const S = h.series, c1 = css("--series-1"), c2 = css("--series-2");
   const b = h.bucket_s;
   $("#bucket").textContent = `· averaged per ${b >= 60 ? Math.round(b / 60) + " min" : Math.round(b) + " s"}`;
   const one = (name, key) => [{ name, color: c1, points: S[key] || [] }];
   const ccPorts = Object.keys(h.cc_w || {}).sort((a, b) => a - b);
   const charts = [
-    lineChart("Battery voltage", "V", one("Battery", "batt_v"), { bucket: b, digits: 2, refs: REFS.batt_v }),
-    lineChart("State of charge", "%", one("SOC", "soc"), { bucket: b, zero: true, max: 100, digits: 0, refs: REFS.soc }),
+    lineChart("Battery voltage", "V", one("Battery", "batt_v"), { bucket: b, digits: 2, refs: R.batt_v }),
+    lineChart("State of charge", "%", one("SOC", "soc"), { bucket: b, zero: true, max: 100, digits: 0, refs: R.soc }),
     lineChart("PV to battery, by controller", "W", ccPorts.map((p, i) => ({
       name: `Charge controller ${i + 1} (port ${p})`, short: `CC${i + 1}`, color: i ? c2 : c1, points: h.cc_w[p] })),
       { bucket: b, zero: true, watts: true, guess: true }),
