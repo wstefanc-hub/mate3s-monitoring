@@ -25,7 +25,9 @@ least 5 s after the previous one ended.
 
 The Mate3S web server is reported to hang under frequent requests (a Home
 Assistant user saw dropouts at 30 s), so the defaults are deliberately slow.
-Don't poll it over Modbus at the same time. On nvr-display it runs as a
+Don't poll it over Modbus at the same time. See
+[`docs/mate3s-web-ui.md`](../docs/mate3s-web-ui.md) for how the Mate3S's own
+web page polls and what to weigh before shortening the interval. On nvr-display it runs as a
 systemd user service; see the top-level README.
 
 Data source: `http://<host>/Dev_status.cgi?&Port=0`. The Mate3S data stream

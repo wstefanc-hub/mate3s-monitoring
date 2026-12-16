@@ -7,6 +7,8 @@ controllers) on the home LAN and shows it on an internal web page.
   `Dev_status.cgi?&Port=0` JSON endpoint and stores readings in SQLite.
 - [`dashboard/`](dashboard/README.md): serves a LAN-only web page that reads
   the poller's SQLite file.
+- [`docs/mate3s-web-ui.md`](docs/mate3s-web-ui.md): how the Mate3S's own web
+  page polls the device, and considerations for polling faster.
 - [`tests/`](tests/README.md): `python3 -m unittest discover -s tests -v`
 
 Both use the Python 3 standard library only and must run on a machine that
