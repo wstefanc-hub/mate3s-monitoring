@@ -1,0 +1,39 @@
+[Unit]
+Description=Mate3S dashboard (LAN web page)
+Documentation=file:/usr/share/doc/mate3s-monitoring/install.md
+After=network.target
+
+# Skipped, not failed, until mate3s-configure has written the config.
+ConditionPathExists=/etc/mate3s-monitoring/mate3s.conf
+
+[Service]
+Type=simple
+User=mate3s
+Group=mate3s
+EnvironmentFile=/etc/mate3s-monitoring/mate3s.conf
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /usr/lib/mate3s-monitoring/mate3s_dashboard.py \
+    --db /var/lib/mate3s-monitoring/mate3s.db \
+    --host ${DASHBOARD_BIND} \
+    --port ${DASHBOARD_PORT}
+
+# The dashboard exits if the database does not exist yet. mate3s-configure
+# creates it, but if it is ever missing the dashboard retries every 30 s
+# instead of tripping the start limit.
+Restart=always
+RestartSec=30
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mate3s-dashboard
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# The dashboard opens the database read-only, but SQLite in WAL mode
+# still needs to write the -shm file beside it.
+ReadWritePaths=/var/lib/mate3s-monitoring
+
+[Install]
+WantedBy=multi-user.target

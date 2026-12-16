@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+  purge)
+    # The config and the configurator's backups of it.
+    rm -rf "${DPKG_ROOT:-}/etc/mate3s-monitoring"
+    # The database is NOT removed, on purge or otherwise: it is the only
+    # copy of the history and nothing prunes it. The directory goes only
+    # if it is already empty. The mate3s user is left in place because
+    # it still owns those files.
+    rmdir --ignore-fail-on-non-empty "${DPKG_ROOT:-}/var/lib/mate3s-monitoring" \
+      2>/dev/null || true
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

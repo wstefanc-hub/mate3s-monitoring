@@ -1,0 +1,24 @@
+mate3s-monitoring (0.1-1) unstable; urgency=medium
+
+  * First packaged release. Installs the poller and dashboard as system
+    services (mate3s-poller, mate3s-dashboard) running as a dedicated
+    "mate3s" user, with the database at
+    /var/lib/mate3s-monitoring/mate3s.db.
+
+  * The Mate3S address, poll interval, timeout, back-off, failure limit
+    and dashboard port live in /etc/mate3s-monitoring/mate3s.conf, written
+    by mate3s-configure. The package ships only an example; nothing runs
+    until a config exists.
+
+  * The poller is installed disabled. Only one machine may poll the
+    Mate3S, so polling starts only when the operator enables it, through
+    mate3s-configure or systemctl. The dashboard is enabled and starts
+    once a config exists.
+
+  * The poller keeps the approved limits as defaults: one request at a
+    time, 60 s interval, 10 s timeout, 300 s back-off after a failure,
+    and exit after 3 failures in a row. That exit (status 3) is not
+    restarted by systemd. No data is ever pruned, and purging the
+    package leaves the database in place.
+
+ -- wstefanc-hub <wstefanc-hub@users.noreply.github.com>  Wed, 16 Dec 2026 12:00:00 -0800

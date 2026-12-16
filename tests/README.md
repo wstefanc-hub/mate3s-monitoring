@@ -18,3 +18,10 @@ and insert code, filled from the captured response in
   range (regression test for the blank 1 h charts, fixed in 13bfc05), line
   breaks at a poller outage, the 150 s stale banner, alert banner, trimmed
   mode text, battery/SOC reference lines, generator labels. Needs `node` 18+ on PATH (no npm packages); skipped without it.
+- `test_packaging.py`: the Debian packaging. Unit files against the
+  example config and the poller's options, the approved poll limits as
+  defaults, `mate3s-configure` (validation, backups, database creation) on
+  temporary paths, `debian/postinst`'s restart-on-upgrade decisions against
+  stub systemd commands (a disabled poller stays stopped), and purge leaving
+  the database. Builds the `.deb` and checks its contents when
+  `dpkg-buildpackage` and debhelper are installed; skipped otherwise.
