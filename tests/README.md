@@ -24,4 +24,12 @@ and insert code, filled from the captured response in
   currents and kW computed the Mate3S page's way (AC1 vs AC2 volts by
   `AC_Input`), charge controller daily Ah/aux, today's battery V min/max
   from SYS rows only since local midnight, and the page's new tile and
-  battery monitor card (page part needs `node`).
+  battery monitor card (page part needs `node`); settings parsed from the
+  stored CONFIG.XML (system values in tenths, ports, mode settings, full
+  listing, reference lines), Dev_batt.cgi min/max, databases without the
+  `extras` table, and the settings cards on the page.
+- `test_poller_extras.py`: the poller's CONFIG.XML / Dev_batt.cgi schedule
+  against a fake Mate3S on 127.0.0.1 with a fake clock: order of requests
+  in the first hour, count per day (2 + 48), one request in flight, no
+  extra with `--once`, failures counted with back-off and the 3-failure
+  stop, recovery, unchanged CONFIG.XML not stored again.

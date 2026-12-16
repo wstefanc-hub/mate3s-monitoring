@@ -4,10 +4,12 @@ here contacts the Mate3S.
 
     python3 -m unittest discover -s tests -v
 """
+import sqlite3
 import time
 import unittest
+from datetime import datetime, timezone
 
-from support import Server, TempDB, dashboard, port_obj
+from support import ROOT, Server, TempDB, dashboard, poller, port_obj
 from test_dashboard_page import NODE, fixture_from, run_page
 
 
@@ -186,6 +188,160 @@ class ParityOnPage(unittest.TestCase):
 
     def test_no_grid_wording(self):
         self.assertNotIn("grid", (self.s["tiles"] + self.s["cards"]).lower())
+
+
+
+# ---------------------------------------------------------------------------
+# CONFIG.XML and Dev_batt.cgi, as stored by the poller in `extras`
+# ---------------------------------------------------------------------------
+CONFIG = (ROOT / "mate3s-poller" / "sample_config.xml").read_text()
+BATT = (ROOT / "mate3s-poller" / "sample_batt.json").read_text()
+
+
+def add_extra(db_path, kind, body, epoch):
+    c = sqlite3.connect(db_path)
+    poller.store_extra(c, kind, body,
+                       datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="seconds"))
+    c.close()
+
+
+class SettingsFromConfig(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        now = time.time()
+        with TempDB() as db:
+            db.add_poll(now - 20)
+            add_extra(db.path, "config", CONFIG, now - 3600)
+            add_extra(db.path, "config", CONFIG, now - 600)   # unchanged re-check
+            add_extra(db.path, "batt", BATT, now - 300)
+            with Server(db.path) as srv:
+                cls.c = srv.json("/api/current")[1]
+        cls.now = now
+
+    def test_system_values(self):
+        cfg = self.c["config"]
+        self.assertEqual(cfg["system_type"], "Off Grid")
+        self.assertEqual(cfg["nominal_v"], 48)
+        self.assertEqual(cfg["pv_size_w"], 4600)
+        self.assertEqual(cfg["battery_ah"], 520)
+        self.assertEqual(cfg["generator_kw"], 5.0)           # stored as 50
+        self.assertEqual((cfg["max_inverter_kw"], cfg["max_charger_kw"]), (8.0, 2.4))
+        self.assertEqual(cfg["mate3s_firmware"], "001.004.005")
+        self.assertEqual((cfg["optics"], cfg["optics_reboot"], cfg["sunspec"]),
+                         ("Enabled", "24 Hours", "Disabled"))
+
+    def test_changed_and_checked_times(self):
+        cfg = self.c["config"]
+        self.assertAlmostEqual(cfg["changed"], self.now - 3600, delta=2)
+        self.assertAlmostEqual(cfg["checked"], self.now - 600, delta=2)
+
+    def test_ports(self):
+        ports = {p["port"]: p for p in self.c["config"]["ports"]}
+        self.assertEqual(sorted(ports), [1, 8, 9, 10])
+        gs, cc, fndc = ports[1], ports[8], ports[10]
+        self.assertEqual((gs["inverter_mode"], gs["charger_mode"]), ("ON", "Auto"))
+        self.assertEqual((gs["aux_mode"], gs["relay_mode"]), ("Vent Fan", "Gen Alert"))
+        self.assertEqual([(i["name"], i["type"], i["size_a"]) for i in gs["inputs"]],
+                         [("AC1", "Generator", 100.0), ("AC2", "Generator", 160.0)])
+        self.assertEqual(gs["firmware"], "001.006.063")
+        self.assertEqual((cc["mppt_mode"], cc["sweep_mode"], cc["firmware"]),
+                         ("Auto", "Half", "003.003.000"))
+        self.assertEqual((fndc["battery_ah"], fndc["firmware"]), (1050, "001.001.071"))
+
+    def test_mode_settings(self):
+        modes = dict(self.c["config"]["remote_modes"])
+        self.assertEqual(modes["AGS (advanced generator start)"], "Disabled")
+        self.assertEqual(modes["Grid use P3"], "Disabled")
+        self.assertEqual(len(modes), 11)
+
+    def test_reference_lines_match_hand_copied_values(self):
+        refs = self.c["config"]["refs"]
+        self.assertEqual([(r["v"], r["label"]) for r in refs["batt_v"]], [
+            (54.8, "Absorb 54.8 (CC)"), (54.4, "Absorb 54.4 (Radian)"),
+            (54.0, "Float 54.0"), (50.8, "Re-bulk 50.8"), (49.6, "Low batt cut-out 49.6")])
+        self.assertEqual([r["v"] for r in refs["soc"]], [20, 10])
+
+    def test_all_settings_listing(self):
+        rows = dict(self.c["config"]["all"])
+        self.assertEqual(rows["System @Type"], "Off Grid")
+        self.assertEqual(rows["Port 10/Device FNDC/Battery_AH_Capacity"], "1050")
+        self.assertEqual(rows["Port 8/Device CC/Model FM/MPPT @Mode"], "Auto")
+        self.assertGreater(len(rows), 250)
+
+    def test_dev_batt(self):
+        b = self.c["batt_mate3s"]
+        self.assertEqual((b["today_max_v"], b["today_min_v"]), (54.9, 53.2))
+        self.assertEqual((b["reset_max_v"], b["reset_min_v"]), (54.9, 52.7))
+        self.assertEqual(b["reset_min_t"], 1797234832)
+        self.assertAlmostEqual(b["fetched"], self.now - 300, delta=2)
+
+
+class NoExtras(unittest.TestCase):
+    def test_new_database_without_fetches(self):
+        with TempDB() as db:
+            db.add_poll(time.time() - 20)
+            with Server(db.path) as srv:
+                c = srv.json("/api/current")[1]
+        self.assertIsNone(c["config"])
+        self.assertIsNone(c["batt_mate3s"])
+
+    def test_database_from_older_poller(self):
+        with TempDB() as db:
+            db.add_poll(time.time() - 20)
+            con = sqlite3.connect(db.path)
+            con.execute("DROP TABLE extras")
+            con.close()
+            with Server(db.path) as srv:
+                status, c = srv.json("/api/current")
+        self.assertEqual(status, 200)
+        self.assertIsNone(c["config"])
+
+    def test_bad_config_is_ignored(self):
+        self.assertIsNone(dashboard.parse_config("not xml <"))
+        self.assertIsNone(dashboard.parse_batt("[1, 2"))
+
+
+@unittest.skipUnless(NODE, "node not on PATH")
+class SettingsOnPage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        now = time.time()
+        with TempDB() as db:
+            db.add_poll(now - 10)
+            changed = CONFIG.replace("<Float>\n<Voltage>540", "<Float>\n<Voltage>536")
+            add_extra(db.path, "config", changed, now - 600)
+            add_extra(db.path, "batt", BATT, now - 300)
+            fx = fixture_from(db.path)
+            cls.out = run_page(fx)
+            stale = dict(fx["current"], now=fx["current"]["now"] + 3 * 3600)
+            fx["extra_current"] = [stale, dict(fx["current"], config=None, batt_mate3s=None)]
+            cls.more = run_page(fx)["status"]
+        cls.s = cls.out["status"][0]
+
+    def test_system_and_mode_cards(self):
+        c = self.s["cards"]
+        for text in ("Off Grid", "4600 W", "520 Ah (Mate3S)",
+                     "1050 Ah (FLEXnet DC, used for SOC)", "5.0 kW", "8.0 kW / 2.4 kW",
+                     "Generator · 100 A", "Generator · 160 A", "001.006.063",
+                     "Mode settings", "Gen Alert / Off", "AGS (advanced generator start)"):
+            self.assertIn(text, c)
+
+    def test_since_reset_and_mate3s_today(self):
+        c = self.s["cards"]
+        self.assertIn("Since reset max / min", c)
+        self.assertIn("52.7 V", c)
+        self.assertIn("<td>Today max / min</td><td>54.9 V", c)
+
+    def test_old_dev_batt_falls_back_to_own_log(self):
+        self.assertIn("Today max / min (1-min log)", self.more[1]["cards"])
+
+    def test_reference_lines_follow_settings(self):
+        labels = {r["label"] for c in self.out["ranges"]["24"]["charts"] for r in c["refs"]}
+        self.assertIn("Float 53.6", labels)
+        self.assertNotIn("Float 54.0", labels)
+
+    def test_not_read_yet(self):
+        self.assertIn("Not read yet", self.more[2]["cards"])
 
 
 if __name__ == "__main__":

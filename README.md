@@ -4,11 +4,15 @@ Collects data from an Outback Mate3S (Radian 8048 inverter, two charge
 controllers) on the home LAN and shows it on an internal web page.
 
 - [`mate3s-poller/`](mate3s-poller/README.md): polls the Mate3S
-  `Dev_status.cgi?&Port=0` JSON endpoint and stores readings in SQLite.
+  `Dev_status.cgi?&Port=0` JSON endpoint every minute and stores readings in
+  SQLite; also reads its settings (`CONFIG.XML`) daily and battery voltage
+  min/max (`Dev_batt.cgi`) every 30 min.
 - [`dashboard/`](dashboard/README.md): serves a LAN-only web page that reads
   the poller's SQLite file.
 - [`docs/mate3s-web-ui.md`](docs/mate3s-web-ui.md): how the Mate3S's own web
   page polls the device, and considerations for polling faster.
+- [`docs/dashboard-parity.md`](docs/dashboard-parity.md): each item on the
+  Mate3S's own web page and where the dashboard shows it.
 - [`tests/`](tests/README.md): `python3 -m unittest discover -s tests -v`
 
 Both use the Python 3 standard library only and must run on a machine that

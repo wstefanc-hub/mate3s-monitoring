@@ -34,6 +34,17 @@ To try it without the Mate3S:
   full, net Ah/kWh since full, Ah/kWh in and out today, voltage, today's
   max/min battery V with times, temperature, aux, and shunts A/B/C/net:
   current, accumulated Ah and kWh).
+- Settings, from the `CONFIG.XML` the poller stores (at start and daily):
+  a System card (type, nominal V, PV size, battery capacity of the Mate3S
+  and of the FLEXnet DC, generator and max inverter/charger kW, AC1/AC2
+  input type and size, input priority, OPTICS RE, Modbus, firmware of every
+  device, when the settings were last read and last changed), a Mode
+  settings card (Radian inverter/charger/aux/relay, CC MPPT and aux, FLEXnet
+  DC aux relay, AGS, grid use, high battery and load grid transfer), and
+  every setting listed under "All Mate3S settings" (the Mate3S page's Setup
+  tab). "Not read yet" until the first `CONFIG.XML` is stored.
+- Battery V max/min today and since the last reset, from `Dev_batt.cgi`
+  (every 30 min); today's falls back to our own log when that is over 2 h old.
 - Header: time of the last poll and the Mate3S's own clock at that poll.
 - What this covers relative to the Mate3S's own web page, and what it
   still lacks: [`docs/dashboard-parity.md`](../docs/dashboard-parity.md).
@@ -42,13 +53,13 @@ To try it without the Mate3S:
   At 60 s polling the 1 h and 6 h views show every poll; 24 h averages into
   about 5-minute points and 7 d into about 34-minute points. Lines break only
   at gaps longer than 3 buckets or 3 typical poll spacings.
-- Reference lines (dashed) from the Mate3S settings (CONFIG.XML, 2026-12-15),
+- Reference lines (dashed) from the Mate3S settings: from the newest stored
+  `CONFIG.XML` once there is one; before that from the 2026-12-15 snapshot
   kept in `REFS` near the top of the script in `index.html`. Battery voltage:
   absorb 54.8 V (charge controllers) and 54.4 V (Radian), float 54.0 V,
   re-bulk 50.8 V, low-battery cut-out 49.6 V. SOC: low warning 20%, error
   10%. The voltage axis always spans these, so normal variation looks flatter
-  than before. They are not re-read from the Mate3S; update `REFS` if the
-  settings change.
+  than before.
 - Warn/Error lists from any port as a banner; a stale banner if the newest
   poll is over 150 s old (the poller runs every 60 s).
 - "Latest raw fields per port" lists every stored field for checking names.

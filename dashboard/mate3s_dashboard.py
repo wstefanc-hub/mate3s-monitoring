@@ -14,6 +14,7 @@ import contextlib
 import json
 import sqlite3
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -492,12 +493,222 @@ def battery_today(store, now=None, conn=None):
             "max_v": _num(hi["v"]), "max_ts": _to_epoch(hi["t"])}
 
 
+# ---------------------------------------------------------------------------
+# Occasional fetches stored by the poller in the `extras` table
+# ---------------------------------------------------------------------------
+def latest_extras(store, conn):
+    """Newest CONFIG.XML and Dev_batt.cgi rows, or {} if the table is absent
+    (a database written by an older poller)."""
+    out = {}
+    for kind in ("config", "batt"):
+        try:
+            r = conn.execute(
+                "SELECT ts, body, checked_ts FROM extras WHERE kind = ? "
+                "ORDER BY ts DESC, id DESC LIMIT 1", (kind,)).fetchone()
+        except sqlite3.OperationalError:
+            return {}
+        if r:
+            out[kind] = {"ts": _to_epoch(r["ts"]), "body": r["body"],
+                         "checked": _to_epoch(r["checked_ts"] or r["ts"])}
+    return out
+
+
+def _tenths(v):
+    """CONFIG.XML stores volts, kW and amps in tenths (544 = 54.4 V)."""
+    n = _num(v)
+    return None if n is None else round(n / 10, 1)
+
+
+def _txt(root, path, attr=None):
+    el = root.find(path)
+    if el is None:
+        return None
+    v = el.get(attr) if attr else el.text
+    return v.strip() if isinstance(v, str) else v
+
+
+def flatten_config(root):
+    """Every setting as [path, value]: leaf text and each attribute, in file
+    order. This is what the Mate3S page's Setup tab lists."""
+    rows = []
+
+    def walk(el, path):
+        label = el.tag
+        if el.tag in ("Port",) and el.get("Num"):
+            label = f"Port {el.get('Num')}"
+        elif el.tag in ("Device", "Model") and el.get("Type"):
+            label = f"{el.tag} {el.get('Type')}"
+        p = f"{path}/{label}" if path else label
+        for k, v in el.attrib.items():
+            if not (el.tag == "Port" and k == "Num") and \
+               not (el.tag in ("Device", "Model") and k == "Type"):
+                rows.append([f"{p} @{k}", v])
+        kids = list(el)
+        if not kids:
+            t = (el.text or "").strip()
+            if not el.attrib or t:
+                rows.append([p, t])
+        for c in kids:
+            walk(c, p)
+    for c in root:
+        walk(c, "")
+    return rows
+
+
+def parse_config(text):
+    """The CONFIG.XML values the Mate3S page shows outside its Setup tab."""
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return None
+    nr = "New_Remote"
+    ags = f"{nr}/Advance_Generator_Start"
+    cfg = {
+        "sys_name": _txt(root, "Sys_Name"),
+        "sys_title": _txt(root, "Sys_Title"),
+        "time_stamp": _txt(root, "Time_Stamp"),
+        "system_type": _txt(root, "System", "Type"),
+        "nominal_v": _num(_txt(root, "Nominal_Voltage")),
+        "pv_size_w": _num(_txt(root, "PV_Size_Watts")),
+        "battery_ah": _num(_txt(root, "Battery_AH_Capacity")),
+        "generator_kw": _tenths(_txt(root, "Generator_KW")),
+        "max_inverter_kw": _tenths(_txt(root, "Max_Inverter_Output_KW")),
+        "max_charger_kw": _tenths(_txt(root, "Max_Charger_Output_KW")),
+        "low_soc_warn": _num(_txt(root, f"{nr}/Low_SOC_Warning_Percentage")),
+        "low_soc_error": _num(_txt(root, f"{nr}/Low_SOC_Error_Percentage")),
+        "mate3s_firmware": _txt(root, f"{nr}/Firmware"),
+        "optics": _txt(root, f"{nr}/Network_Options/OPTICSre"),
+        "optics_reboot": _txt(root, f"{nr}/Network_Options/OPTICS_Auto_Reboot_Interval"),
+        "sunspec": _txt(root, f"{nr}/Network_Options/SunSpec"),
+        "remote_modes": [[label, _txt(root, path, "Mode")] for label, path in (
+            ("AGS (advanced generator start)", ags),
+            ("AGS quiet time", f"{ags}/Quiet_Time"),
+            ("AGS must run", f"{ags}/Must_Run"),
+            ("AGS load start", f"{ags}/Load_Start"),
+            ("AGS SOC start", f"{ags}/SOC_Start"),
+            ("AGS generator exercise", f"{ags}/Generator_Exercise"),
+            ("Grid use", f"{nr}/Grid_Use"),
+            ("Grid use P2", f"{nr}/Grid_Use_P2"),
+            ("Grid use P3", f"{nr}/Grid_Use_P3"),
+            ("High battery transfer", f"{nr}/High_Battery_Transfer"),
+            ("Load grid transfer", f"{nr}/Load_Grid_Transfer"),
+        ) if root.find(path) is not None],
+        "ports": [],
+        "all": flatten_config(root),
+    }
+    for port in root.findall("Port"):
+        dev = port.find("Device")
+        if dev is None:
+            continue
+        typ = dev.get("Type")
+        d = {"port": int(_num(port.get("Num")) or 0), "dev": typ}
+        model = dev.find("Model")
+        base = model if model is not None else dev
+        d["firmware"] = _txt(base, "Firmware")
+        if typ == "GS":
+            d.update({
+                "inverter_mode": _txt(dev, "Inverter", "Mode"),
+                "charger_mode": _txt(dev, "Charger", "Mode"),
+                "aux_mode": _txt(dev, "AUX_Output", "Mode"),
+                "aux_operation": _txt(dev, "AUX_Output/Operation_Mode"),
+                "relay_mode": _txt(dev, "Relay", "Mode"),
+                "relay_operation": _txt(dev, "Relay/Operation_Mode"),
+                "ac_priority": _txt(dev, "AC_Input_Priority"),
+                "absorb_v": _tenths(_txt(dev, "Charger/Absorb/Voltage")),
+                "float_v": _tenths(_txt(dev, "Charger/Float/Voltage")),
+                "rebulk_v": _tenths(_txt(dev, "Charger/Re_Bulk/Voltage")),
+                "lbco_v": _tenths(_txt(dev, "Inverter/Low_battery/Cut_Out_Voltage")),
+                "lbci_v": _tenths(_txt(dev, "Inverter/Low_battery/Cut_In_Voltage")),
+                "inputs": [{"name": n,
+                            "type": _txt(dev, f"{n}_input/Input_type"),
+                            "size_a": _tenths(_txt(dev, f"{n}_input/Input_size")),
+                            "transfer_delay": _num(_txt(dev, f"{n}_input/Transfer_Delay"))}
+                           for n in ("AC1", "AC2") if dev.find(f"{n}_input") is not None],
+            })
+        elif typ == "CC":
+            d.update({
+                "model": model.get("Type") if model is not None else None,
+                "mppt_mode": _txt(base, "MPPT", "Mode"),
+                "sweep_mode": _txt(base, "MPPT/Sweep_Mode"),
+                "max_sweep": _num(_txt(base, "MPPT/Max_Sweep")),
+                "aux_mode": _txt(base, "AUX_Output", "Mode"),
+                "aux_operation": _txt(base, "AUX_Output/Operation_Mode"),
+                "absorb_v": _tenths(_txt(base, "Charger/Absorb/Voltage")),
+                "float_v": _tenths(_txt(base, "Charger/Float_Voltage")),
+                "rebulk_v": _tenths(_txt(base, "Charger/Rebulk_Voltage")),
+            })
+        elif typ == "FNDC":
+            d.update({
+                "battery_ah": _num(_txt(dev, "Battery_AH_Capacity")),
+                "charge_factor": _num(_txt(dev, "Charge_Factor")),
+                "full_volts": _tenths(_txt(dev, "Parms_Met/Full_Volts")),
+                "return_amps": _num(_txt(dev, "Parms_Met/Return_Amps")),
+                "aux_mode": _txt(dev, "AUX_Relay/Mode"),
+            })
+        cfg["ports"].append(d)
+    cfg["refs"] = config_refs(cfg)
+    return cfg
+
+
+def config_refs(cfg):
+    """Chart reference lines from the settings, in the page's REFS format."""
+    gs = next((p for p in cfg["ports"] if p["dev"] == "GS"), {})
+    cc = next((p for p in cfg["ports"] if p["dev"] == "CC"), {})
+    batt = []
+    if cc.get("absorb_v") is not None and cc["absorb_v"] != gs.get("absorb_v"):
+        batt.append((cc["absorb_v"], "Absorb {:.1f} (CC)", "info"))
+        if gs.get("absorb_v") is not None:
+            batt.append((gs["absorb_v"], "Absorb {:.1f} (Radian)", "info"))
+    elif gs.get("absorb_v") is not None:
+        batt.append((gs["absorb_v"], "Absorb {:.1f}", "info"))
+    batt += [(gs.get("float_v", cc.get("float_v")), "Float {:.1f}", "info"),
+             (gs.get("rebulk_v", cc.get("rebulk_v")), "Re-bulk {:.1f}", "warn"),
+             (gs.get("lbco_v"), "Low batt cut-out {:.1f}", "crit")]
+    soc = [(cfg.get("low_soc_warn"), "Low SOC warning {:.0f}%", "warn"),
+           (cfg.get("low_soc_error"), "Low SOC error {:.0f}%", "crit")]
+    ref = lambda items: [{"v": v, "label": fmt.format(v), "kind": k}
+                         for v, fmt, k in items if v is not None]
+    return {"batt_v": ref(batt), "soc": ref(soc)}
+
+
+def parse_batt(text):
+    """Dev_batt.cgi: battery V min/max today and since the last reset. Times
+    are the Mate3S's local clock written as an epoch, like Sys_Time."""
+    try:
+        b = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    b = b.get("sys_battery", b) if isinstance(b, dict) else None
+    if not isinstance(b, dict):
+        return None
+    g = lambda k: _num(b.get(k))
+    return {"today_min_v": g("today_min_batt"), "today_min_t": g("today_min_batt_time"),
+            "today_max_v": g("today_max_batt"), "today_max_t": g("today_max_batt_time"),
+            "reset_min_v": g("sys_min_batt"), "reset_min_t": g("sys_min_batt_time"),
+            "reset_max_v": g("sys_max_batt"), "reset_max_t": g("sys_max_batt_time")}
+
+
 def current(store):
     with store._conn() as conn:
         rows = store.latest(conn)
         bt = battery_today(store, conn=conn)
+        extras = latest_extras(store, conn)
     s = summarize(rows)
     s["batt_today"] = bt
+    cfg = extras.get("config")
+    s["config"] = None
+    if cfg:
+        parsed = parse_config(cfg["body"])
+        if parsed:
+            parsed.update({"changed": cfg["ts"], "checked": cfg["checked"]})
+            s["config"] = parsed
+    b = extras.get("batt")
+    s["batt_mate3s"] = None
+    if b:
+        parsed = parse_batt(b["body"])
+        if parsed:
+            parsed["fetched"] = b["ts"]
+            s["batt_mate3s"] = parsed
     s["now"] = time.time()
     s["last_poll"] = max((d["_ts"] for d in rows if d["_ts"]), default=None)
     s["devices"] = [{"port": d["_port"], "dev": d["_dev"], "ts": d["_ts"],
