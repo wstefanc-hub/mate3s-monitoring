@@ -235,6 +235,10 @@ def main():
                     help="HTTP timeout in seconds (default 10)")
     ap.add_argument("--backoff", type=float, default=300.0,
                     help="seconds to wait after a failed request (default 300)")
+    ap.add_argument("--first-backoff", type=float, default=None,
+                    help="seconds to wait after the first failure of a run; "
+                         "later failures in a row wait --backoff (default: "
+                         "same as --backoff)")
     ap.add_argument("--max-failures", type=int, default=3,
                     help="exit with status 3 after this many failed requests "
                          "in a row (default 3; 0 = never)")
@@ -264,8 +268,9 @@ def main():
     signal.signal(signal.SIGINT, handle)
     signal.signal(signal.SIGTERM, handle)
 
-    # One request at a time (single thread). A failure waits --backoff
-    # before the next try; --max-failures in a row stops the poller so a
+    # One request at a time (single thread). The first failure in a row
+    # waits --first-backoff (if set), later ones --backoff, before the next
+    # try; --max-failures in a row stops the poller so a
     # struggling Mate3S isn't kept under load. Never retries immediately.
     # An extra fetch (CONFIG.XML, Dev_batt.cgi) follows a good poll after a
     # short pause and is held to the same rules: a failure counts toward
@@ -321,7 +326,10 @@ def main():
                 logging.error("%d failed requests in a row; stopping", failures)
                 db.close()
                 return 3
-            wait = max(a.backoff, a.interval)
+            backoff = a.backoff
+            if failures == 1 and a.first_backoff is not None:
+                backoff = a.first_backoff
+            wait = max(backoff, a.interval)
         # Measured from the start of this poll, but always at least 5 s
         # after it ended, so a slow response can't cause back-to-back calls.
         next_t = max(start + wait, time.monotonic() + 5)

@@ -55,7 +55,9 @@ every 30 min (each 2 s after a poll, at most one per poll):
   about 2,930 at 30 s), never more
   than one in flight; the next poll starts at least 5 s after the previous
   one ends.
-- 10 s timeout; after a failure (of any of the three) it waits 5 min; after
+- 10 s timeout; after a failure (of any of the three) it waits 5 min (on
+  nvr-display since 2026-12-16: 30 s after the first failure in a row, then
+  5 min); after
   3 failures in a row it exits and systemd does not restart it.
 
 That is about 1/25 of the load of one open tab of the built-in page.
@@ -95,7 +97,9 @@ These are inferences from the behavior above, not tested limits.
   reboot will fail. At 60 s with a 3-failure stop, a reboot longer than about
   10 minutes (60 s, then two 5 min backoffs) would stop the poller. At a
   shorter interval the backoff still applies, so the stop threshold is set by
-  `--backoff` and `--max-failures`, not by the interval. Check the poller log
+  `--backoff` and `--max-failures`, not by the interval. On nvr-display
+  (`--first-backoff 30 --backoff 300 --max-failures 3`) the stop comes
+  after about 6 minutes without an answer. Check the poller log
   for failures around the reboot time before shortening the interval.
 - **Step change.** If the rate is raised, a single step (for example 60 s to
   30 s) followed by a few days of watching failure counts and response times

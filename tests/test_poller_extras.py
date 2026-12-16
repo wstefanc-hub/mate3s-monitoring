@@ -203,6 +203,67 @@ class Failures(unittest.TestCase):
         gaps = [b - a for a, b in zip(times, times[1:])]
         self.assertTrue(all(g >= 300 for g in gaps), gaps)
 
+    def poll_times(self, *args, seconds=7200):
+        """Fake-clock times of each Dev_status.cgi request, and exit status."""
+        t = FakeTime(seconds)
+        times = []
+        real = poller.fetch
+
+        def spy(host, timeout):
+            times.append(t.now)
+            return real(host, timeout)
+        tmp = tempfile.TemporaryDirectory()
+        old = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+        logging.disable(logging.CRITICAL)
+        try:
+            with mock.patch.object(sys, "argv", ["p", self.fake.host, "-d",
+                                                 str(Path(tmp.name) / "m.db"), *args]), \
+                 mock.patch.object(poller, "time", t), \
+                 mock.patch.object(poller, "fetch", spy), \
+                 mock.patch.object(poller.logging, "basicConfig"):
+                status = poller.main()
+        finally:
+            logging.disable(logging.NOTSET)
+            signal.signal(signal.SIGTERM, old[0])
+            signal.signal(signal.SIGINT, old[1])
+            tmp.cleanup()
+        return [round(b - a) for a, b in zip(times, times[1:])], status
+
+    def test_first_backoff_then_backoff(self):
+        # Gregg, 2026-12-16: retry after 30 s once, then every 5 min; 3 failures stop.
+        self.fake.fail["/Dev_status.cgi"] = 500
+        gaps, status = self.poll_times("-i", "30", "--first-backoff", "30",
+                                       "--backoff", "300")
+        self.assertEqual(gaps, [30, 300])
+        self.assertEqual(status, 3)
+
+    def test_first_backoff_resets_after_recovery(self):
+        # fail, ok, fail: both failures are "first" ones and wait 30 s.
+        self.fake.fail["/Dev_status.cgi"] = 500
+        n = {"i": 0}
+        orig_get = self.fake.srv.RequestHandlerClass.do_GET
+
+        def do_get(handler):
+            if handler.path.startswith("/Dev_status.cgi"):
+                n["i"] += 1
+                if n["i"] == 2:
+                    self.fake.fail.pop("/Dev_status.cgi", None)
+                elif n["i"] == 3:
+                    self.fake.fail["/Dev_status.cgi"] = 500
+            orig_get(handler)
+        with mock.patch.object(self.fake.srv.RequestHandlerClass, "do_GET", do_get):
+            gaps, _ = self.poll_times("-i", "30", "--first-backoff", "30", "--backoff", "300",
+                                      "--config-interval", "0", "--batt-interval", "0",
+                                      seconds=400)
+        self.assertEqual(gaps[:3], [30, 30, 30])
+        self.assertEqual(gaps[3], 300)
+
+    def test_without_first_backoff_unchanged(self):
+        self.fake.fail["/Dev_status.cgi"] = 500
+        gaps, status = self.poll_times()
+        self.assertEqual(gaps, [300, 300])
+        self.assertEqual(status, 3)
+
     def test_recovers_when_extra_later_succeeds(self):
         self.fake.fail["/CONFIG.XML"] = 500
         calls = {"n": 0}

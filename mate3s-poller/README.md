@@ -26,7 +26,8 @@ Must run on a machine that can reach the Mate3S (here 192.168.53.78).
 | `-i`, `--interval SECONDS` | `60` | Time between `Dev_status.cgi` polls, measured from the start of one poll to the start of the next. Decimals allowed. nvr-display runs at `30` since 2026-12-16. |
 | `-d`, `--db PATH` | `mate3s.db` | SQLite file to write. Created, with its tables, if missing. |
 | `-t`, `--timeout SECONDS` | `10` | HTTP timeout for each request (polls and the `CONFIG.XML` / `Dev_batt.cgi` fetches). |
-| `--backoff SECONDS` | `300` | Wait after any failed request before the next poll. The actual wait is the larger of this and `--interval`. |
+| `--backoff SECONDS` | `300` | Wait after a failed request before the next poll (after the first failure in a row too, unless `--first-backoff` is set). The actual wait is the larger of this and `--interval`. |
+| `--first-backoff SECONDS` | same as `--backoff` | Wait after the first failure in a row only; the second and later failures in a row wait `--backoff`. Lets one dropped request be retried quickly without keeping a hung Mate3S under load. |
 | `--max-failures N` | `3` | Exit with status 3 after N failed requests in a row. `0` = never exit. The count resets only when a poll and its extra fetch (if any) both succeed. |
 | `--config-interval SECONDS` | `86400` | Fetch `CONFIG.XML` (settings) after the first good poll, then this often. `0` = never. |
 | `--batt-interval SECONDS` | `1800` | Fetch `Dev_batt.cgi` (battery V min/max) this often. The first one follows the first good poll that is not followed by `CONFIG.XML` (normally the second poll). `0` = never. |
@@ -54,7 +55,9 @@ its response time, one per extra fetch, and a warning per failure.
 
 - **nvr-display (user service):** `ExecStart` in
   `~/.config/systemd/user/mate3s-poller.service`, currently
-  `-i 30 -t 10 --backoff 300 --max-failures 3`. After editing:
+  `-i 30 -t 10 --first-backoff 30 --backoff 300 --max-failures 3`: retry
+  30 s after a first failure, then every 5 min; stop after 3 failures in a
+  row (about 6 min with no answer). After editing:
   `systemctl --user daemon-reload && systemctl --user restart mate3s-poller`.
 - **Debian package (castle-nuc):** `/etc/mate3s-monitoring/mate3s.conf`,
   set with `sudo mate3s-configure`. The unit passes these keys:
@@ -68,8 +71,9 @@ its response time, one per extra fetch, and a warning per failure.
   | `POLL_MAX_FAILURES` | `--max-failures` | `3` |
   | (fixed) | `--db` | `/var/lib/mate3s-monitoring/mate3s.db` |
 
-  `--config-interval` and `--batt-interval` have no config key; the package
-  uses their defaults (daily and every 30 min).
+  `--first-backoff`, `--config-interval` and `--batt-interval` have no
+  config key; the package uses their defaults (first back-off same as
+  `POLL_BACKOFF`, CONFIG.XML daily, Dev_batt.cgi every 30 min).
 
 ### CONFIG.XML and Dev_batt.cgi
 

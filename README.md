@@ -41,7 +41,8 @@ by hand as below.
 - Mate3S at 192.168.53.78, reached over Tailscale (subnet route), not the
   local network. Polling fails while that route is down.
 - Two systemd user services in `~/.config/systemd/user/`:
-  - `mate3s-poller.service`: `-i 30 -t 10 --backoff 300 --max-failures 3`.
+  - `mate3s-poller.service`: `-i 30 -t 10 --first-backoff 30 --backoff 300 --max-failures 3`
+    (first retry after 30 s since 2026-12-16, at Gregg's request).
     30 s since 2026-12-16 1:04 PM PT (approved by Gregg; was 60 s). The
     60 s unit is kept beside it as `mate3s-poller.service.bak-60s`. The
     package default (castle-nuc) is still 60 s.
