@@ -23,6 +23,9 @@ To try it without the Mate3S:
 
 ## What it shows
 
+Top to bottom: error and alert banners, History (charts), Now (tiles),
+Devices (cards), then the collapsed settings and raw-field listings.
+
 - Now: battery V (with today's min-max), SOC (with today's minimum and days
   since full), battery current (FLEXnet DC net shunt current, with net Ah and
   kWh since last full), PV to battery, charge current, inverter load,
