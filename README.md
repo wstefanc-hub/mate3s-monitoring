@@ -11,6 +11,8 @@ controllers) on the home LAN and shows it on an internal web page.
   (`mate3s-monitoring_<version>_all.deb`) that installs both as system
   services. Build, install, configuration, the single-poller rule and the
   move to castle-nuc are in [`docs/install.md`](docs/install.md).
+- [`docs/mate3s-web-ui.md`](docs/mate3s-web-ui.md): how the Mate3S's own web
+  page polls the device, and considerations for polling faster.
 - [`tests/`](tests/README.md): `python3 -m unittest discover -s tests -v`
 
 Both use the Python 3 standard library only and must run on a machine that
