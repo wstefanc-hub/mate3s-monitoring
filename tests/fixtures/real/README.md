@@ -46,8 +46,8 @@ Not in the data, so not covered by these fixtures:
 - Charging state text from the FM80s: no poll reported Bulk, Absorb or Float;
   `CC_mode` was blank whenever a controller was producing current.
 - Failed polls or a Mate3S outage. The poller does not store failures, and
-  none occurred during this run. The OPTICS RE 24 h reboot did not cause a
-  missed poll.
+  none occurred during this run. No poll was missed, so if the OPTICS RE
+  24 h reboot happened in this window it did not show in the data.
 
 ## Sensitive data check
 
