@@ -37,11 +37,14 @@ by hand as below.
 
 - Repo at `~/claude-projects/mate3s-monitoring`, database at
   `~/.local/share/mate3s/mate3s.db`. Old data is kept; nothing prunes it
-  (about 2–3 MB a day at 60 s polling).
+  (about 2–3 MB a day at 60 s polling, about 5 MB at 30 s).
 - Mate3S at 192.168.53.78, reached over Tailscale (subnet route), not the
   local network. Polling fails while that route is down.
 - Two systemd user services in `~/.config/systemd/user/`:
-  - `mate3s-poller.service`: `-i 60 -t 10 --backoff 300 --max-failures 3`.
+  - `mate3s-poller.service`: `-i 30 -t 10 --backoff 300 --max-failures 3`.
+    30 s since 2026-12-16 1:04 PM PT (approved by Gregg; was 60 s). The
+    60 s unit is kept beside it as `mate3s-poller.service.bak-60s`. The
+    package default (castle-nuc) is still 60 s.
     After 3 failed polls in a row it exits with status 3 and systemd does not
     restart it (`RestartPreventExitStatus=3`). Restart it by hand with
     `systemctl --user restart mate3s-poller` once the Mate3S is reachable.
